@@ -50,6 +50,8 @@ static size_t log_count;
 static int saved_stdout = -1;
 static int layout_rows;
 static int layout_columns;
+static uint32_t player_room_id;
+static size_t player_page;
 
 static int pair_for_log(enum tui_log_kind kind)
 {
@@ -284,9 +286,28 @@ static void draw_players(const struct tui_view *view)
     int width;
     getmaxyx(players_window, height, width);
     size_t visible = (size_t)(height - 2);
-    for (size_t i = 0; i < view->player_count && i < visible; ++i) {
+    bool paged = view->player_count > visible;
+    if (view->room_id != player_room_id) {
+        player_room_id = view->room_id;
+        player_page = 0;
+    }
+    if (paged) {
+        --visible;
+        size_t last_page = (view->player_count - 1) / visible;
+        if (player_page > last_page) {
+            player_page = last_page;
+        }
+    } else {
+        player_page = 0;
+    }
+    size_t first = player_page * visible;
+    size_t end = first + visible;
+    if (end > view->player_count) {
+        end = view->player_count;
+    }
+    for (size_t i = first; i < end; ++i) {
         const struct tui_player_view *player = &view->players[i];
-        int row = (int)i + 1;
+        int row = (int)(i - first) + 1;
         mvwprintw(players_window, row, 2, "%-3" PRIu32 " ", player->id);
         safe_add(players_window, player->name, width > 30 ? width - 22 : 12);
         if (player->is_self) {
@@ -303,9 +324,9 @@ static void draw_players(const struct tui_view *view)
             wattroff(players_window, COLOR_PAIR(pair));
         }
     }
-    if (view->player_count > visible && visible != 0) {
-        mvwprintw(players_window, height - 2, 2, "... +%zu more",
-                  view->player_count - visible + 1);
+    if (paged) {
+        mvwprintw(players_window, height - 2, 2, "PgUp/PgDn  %zu-%zu of %zu",
+                  first + 1, end, view->player_count);
     }
     wnoutrefresh(players_window);
 }
@@ -322,14 +343,26 @@ static void draw_info(const struct tui_view *view)
         wattron(info_window, COLOR_PAIR(PAIR_VOTE) | A_BOLD);
         mvwprintw(info_window, 2, 2, "GAME OVER");
         wattroff(info_window, COLOR_PAIR(PAIR_VOTE) | A_BOLD);
-        mvwprintw(info_window, 4, 2, "Host may start a new game.");
+        mvwprintw(info_window, 3, 2, "Result: %s", view->winner_name);
+        mvwprintw(info_window, 5, 2, "%s", view->is_host
+                  ? "Type start to play again." : "Waiting for host.");
     } else {
         mvwprintw(info_window, 1, 2, "Role: %s", role_name(view->role));
         mvwprintw(info_window, 2, 2, "Phase: %s", phase_name(view->phase));
-        mvwprintw(info_window, 3, 2, "Duration: %u seconds",
-                  (unsigned)view->duration_sec);
-        if (view->phase == PROTOCOL_PHASE_NIGHT) {
-            mvwprintw(info_window, 5, 2, "act <player_id>");
+        if (view->phase != 0) {
+            if (view->clock_synced) {
+                mvwprintw(info_window, 3, 2, "Time left: %" PRIu64 " seconds",
+                          view->remaining_sec);
+            } else {
+                mvwprintw(info_window, 3, 2, "%s", view->clock_unavailable
+                          ? "Time left: unavailable" : "Time left: synchronizing");
+            }
+        }
+        if (!view->self_alive) {
+            mvwprintw(info_window, 5, 2, "Spectating");
+        } else if (view->phase == PROTOCOL_PHASE_NIGHT) {
+            if (view->role != PROTOCOL_ROLE_VILLAGER)
+                mvwprintw(info_window, 5, 2, "act <player_id>");
             if (view->role == PROTOCOL_ROLE_WEREWOLF)
                 mvwprintw(info_window, 6, 2, "chat <message>");
         } else if (view->phase == PROTOCOL_PHASE_DAY_DISCUSS) {
@@ -411,7 +444,15 @@ enum tui_key tui_read_key(wchar_t *character)
     int result = get_wch(&value);
     if (result == ERR) return TUI_KEY_NONE;
     if (result == KEY_CODE_YES) {
-        if (value == KEY_RESIZE) return TUI_KEY_RESIZE;
+        if (value == KEY_RESIZE) return TUI_KEY_REDRAW;
+        if (value == KEY_NPAGE || value == KEY_PPAGE) {
+            if (value == KEY_NPAGE) {
+                ++player_page;
+            } else if (player_page != 0) {
+                --player_page;
+            }
+            return TUI_KEY_REDRAW;
+        }
         if (value == KEY_BACKSPACE) return TUI_KEY_BACKSPACE;
         if (value == KEY_ENTER) return TUI_KEY_ENTER;
         return TUI_KEY_NONE;

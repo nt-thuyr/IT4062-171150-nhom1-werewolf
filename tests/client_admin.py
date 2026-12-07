@@ -2,6 +2,7 @@
 
 import socket
 import struct
+import time
 from contextlib import ExitStack
 
 from lobby import ADDRESS, command, frame, launch, recv_frame, wait_output
@@ -12,8 +13,8 @@ def test_administration():
         server = launch(stack, "./build/server")
         wait_output(server, b"Listening on ")
         alice = launch(stack, "./build/client", ADDRESS[0], "alice")
-        bob = launch(stack, "./build/client", ADDRESS[0], "bob")
         wait_output(alice, b"> ")
+        bob = launch(stack, "./build/client", ADDRESS[0], "bob")
         wait_output(bob, b"> ")
         command(alice, "create village 5")
         assert b"You are the host" in wait_output(alice, b"You are the host")
@@ -56,8 +57,23 @@ def test_administration():
     print("PASS: client invite/kick/leave, errors, host transfer and persistent sessions")
 
 
-def open_fake(stack):
-    address = ("127.0.0.2", ADDRESS[1])
+def expect_ping(peer):
+    kind, request_id, status, body = recv_frame(peer)
+    assert (kind, status) == (0xF0, 0) and request_id != 0
+    client_send, server_now = struct.unpack("!QQ", body)
+    assert client_send > 0 and server_now == 0
+    return request_id, client_send
+
+
+def send_pong(peer, ping, server_now=None):
+    request_id, client_send = ping
+    if server_now is None:
+        server_now = time.monotonic_ns() // 1_000_000
+    peer.sendall(frame(0xF1, request_id, struct.pack("!QQ", client_send, server_now)))
+
+
+def open_fake(stack, sync=True, ip="127.0.0.2"):
+    address = (ip, ADDRESS[1])
     listener = stack.enter_context(socket.create_server(address))
     listener.settimeout(4)
     client = launch(stack, "./build/client", address[0], "alice")
@@ -67,6 +83,8 @@ def open_fake(stack):
     assert recv_frame(peer) == (1, 1, 0, b"alice")
     peer.sendall(frame(0xFF, 1))
     wait_output(client, b"> ")
+    if sync:
+        send_pong(peer, expect_ping(peer))
     return client, peer
 
 
@@ -77,17 +95,17 @@ def test_start_and_interleaved_push():
         peer.sendall(frame(7, 0, room))
         wait_output(client, b"You are the host")
         command(client, "start")
-        assert recv_frame(peer) == (0x14, 2, 0, b"")
+        assert recv_frame(peer) == (0x14, 3, 0, b"")
         # An unsolicited invite does not consume the pending start request.
         notice = frame(0x11, 0, struct.pack("!I", 9) + b"\x03bob")
         for byte in notice:
             peer.sendall(bytes([byte]))
         wait_output(client, b"Invitation from bob: join 9")
-        peer.sendall(frame(0xFF, 2, status=0x0A))
+        peer.sendall(frame(0xFF, 3, status=0x0A))
         wait_output(client, b"ERR_NOT_ENOUGH_PLAYERS (0x0A)")
         command(client, "start")
-        assert recv_frame(peer) == (0x14, 3, 0, b"")
-        peer.sendall(frame(0xFF, 3))
+        assert recv_frame(peer) == (0x14, 4, 0, b"")
+        peer.sendall(frame(0xFF, 4))
         wait_output(client, b"Start accepted; waiting for role and phase from server")
         # Acceptance alone is not a phase transition. This peer sends no game events.
     print("PASS: START bytes, error/success acknowledgement and fragmented interleaved push")

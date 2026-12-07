@@ -13,9 +13,9 @@ ADDRESS = ("127.0.0.1", 5555)
 HEADER = struct.Struct("!BHIB")
 
 
-def wait_output(process, marker):
+def wait_output(process, marker, timeout=4):
     result = bytearray()
-    deadline = time.monotonic() + 4
+    deadline = time.monotonic() + timeout
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout, selectors.EVENT_READ)
         while marker not in result:
@@ -126,8 +126,8 @@ def forward_sample(source, destination, expected):
 def test_protocol_samples():
     login_request = bytes.fromhex("01 00 05 00 00 00 01 00 61 6C 69 63 65")
     login_response = bytes.fromhex("FF 00 00 00 00 00 01 00")
-    list_request = bytes.fromhex("02 00 00 00 00 00 02 00")
-    list_response = bytes.fromhex("03 00 02 00 00 00 02 00 00 00")
+    list_request = bytes.fromhex("02 00 00 00 00 00 03 00")
+    list_response = bytes.fromhex("03 00 02 00 00 00 03 00 00 00")
     relay_address = ("127.0.0.2", ADDRESS[1])
     with ExitStack() as stack:
         relay = stack.enter_context(socket.create_server(relay_address))
@@ -142,7 +142,20 @@ def test_protocol_samples():
         forward_sample(server_peer, client_peer, login_response)
         assert b"Logged in as alice" in wait_output(client, b"> ")
 
-        # LIST bắt đầu ngay sau LOGIN trên cùng dòng byte ở mỗi chiều.
+        # PING/PONG đi ngay sau LOGIN trên cùng dòng byte ở mỗi chiều.
+        kind, request_id, status, body = recv_frame(client_peer)
+        assert (kind, request_id, status) == (0xF0, 2, 0)
+        assert len(body) == 16 and body[8:] == bytes(8)
+        server_peer.sendall(frame(kind, request_id, body))
+        kind, request_id, status, reply = recv_frame(server_peer)
+        assert request_id == 2
+        if kind == 0xF1:
+            assert status == 0 and len(reply) == 16 and reply[:8] == body[:8]
+        else:
+            assert (kind, status, reply) == (0xFF, 0x08, b"")
+        client_peer.sendall(frame(kind, request_id, reply, status))
+
+        # LIST dùng request ID kế tiếp trên cùng kết nối.
         command(client, "list")
         forward_sample(client_peer, server_peer, list_request)
         forward_sample(server_peer, client_peer, list_response)

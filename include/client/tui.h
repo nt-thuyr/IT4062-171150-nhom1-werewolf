@@ -33,9 +33,13 @@ struct tui_view {
     bool is_host;
     bool game_active;
     bool game_over;
+    bool self_alive;
+    const char *winner_name;
     enum protocol_role role;
     enum protocol_phase phase;
-    uint16_t duration_sec;
+    bool clock_synced;
+    bool clock_unavailable;
+    uint64_t remaining_sec;
     size_t player_count;
     struct tui_player_view players[PROTOCOL_MAX_PLAYERS];
 };
@@ -46,7 +50,7 @@ enum tui_key {
     TUI_KEY_ENTER,
     TUI_KEY_BACKSPACE,
     TUI_KEY_EOF,
-    TUI_KEY_RESIZE
+    TUI_KEY_REDRAW
 };
 
 bool tui_start(void);
