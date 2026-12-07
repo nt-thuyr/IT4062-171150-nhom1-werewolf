@@ -100,7 +100,6 @@ def test_five_clients():
         command(host, "start")
         roles = {}
         clocks = []
-        unavailable_clocks = 0
         for player_id, client in enumerate(clients, start=1):
             output = wait_output(client, b"Use act <player_id>")
             role = re.search(rb"Game started\. Your role is (\w+)", output).group(1)
@@ -109,14 +108,9 @@ def test_five_clients():
             command(client, "status")
             output = wait_output(client, b"Players alive: alice bob carol dave eve\n")
             clock = re.search(rb"Time left: (\d+) seconds", output)
-            if clock is None:
-                assert b"Time left: unavailable" in output, output
-                unavailable_clocks += 1
-            else:
-                clocks.append(int(clock.group(1)))
-        assert unavailable_clocks in (0, len(clients))
-        if clocks:
-            assert 0 < min(clocks) <= max(clocks) <= 30 and max(clocks) - min(clocks) <= 1
+            assert clock is not None, output
+            clocks.append(int(clock.group(1)))
+        assert 0 < min(clocks) <= max(clocks) <= 30 and max(clocks) - min(clocks) <= 1
 
         seer, wolf, guard = (roles[role] for role in (b"Seer", b"Werewolf", b"Guard"))
         command(clients[seer - 1], f"act {wolf}")
@@ -149,8 +143,7 @@ def test_five_clients():
         for client in clients:
             wait_output(client, b"Disconnected from server")
             assert client.wait(timeout=4) != 0
-    clock_status = "clock unavailable on all clients" if unavailable_clocks else "clients agree on the clock"
-    print(f"PASS: five clients finish a game, restart and report server shutdown ({clock_status})")
+    print("PASS: five clients agree on the clock, finish a game, restart and report server shutdown")
 
 
 if __name__ == "__main__":

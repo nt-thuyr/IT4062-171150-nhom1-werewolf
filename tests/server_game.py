@@ -6,13 +6,21 @@ import time
 from collections import Counter
 from contextlib import ExitStack
 
-from lobby import expect_room_members, frame, launch, login_peer, recv_frame, wait_output
+from lobby import expect_room_members, frame, launch, login_peer, ping, recv_frame, wait_output
 
 
 def request(peer, kind, request_id, body=b"", status=0):
     peer.sendall(frame(kind, request_id, body))
     response = recv_frame(peer)
     assert response == (0xFF, request_id, status, b""), response
+
+
+def maintain_connections(peers, phase_deadline):
+    # Để lại vài giây cuối pha cho thông báo tự chuyển pha.
+    while phase_deadline - time.monotonic_ns() // 1_000_000 > 8000:
+        time.sleep(5)
+        for peer in peers:
+            ping(peer)
 
 
 def open_five_player_match(stack, prefix):
@@ -175,13 +183,15 @@ def test_play_and_restart():
             assert recv_frame(peer) == (0x34, 0, 0, b"\x00" * 4)
             kind, request_id, status, body = recv_frame(peer)
             assert (kind, request_id, status) == (0x30, 0, 0)
-            assert struct.unpack("!BHQ", body)[:2] == (2, 90)
+            phase, duration, discussion_deadline = struct.unpack("!BHQ", body)
+            assert (phase, duration) == (2, 90)
 
         request(host, 0x37, 11, b"\x00hello")
         chat = b"\x00" + struct.pack("!I", players[names[0]]) + b"hello"
         for peer in peers:
             assert recv_frame(peer) == (0x39, 0, 0, chat)
             peer.settimeout(98)
+        maintain_connections(peers + [guest], discussion_deadline)
         for peer in peers:
             kind, request_id, status, body = recv_frame(peer)
             assert (kind, request_id, status) == (0x30, 0, 0)
@@ -200,6 +210,7 @@ def test_play_and_restart():
                 target_id = decoy
             request(peer, 0x35, 12, struct.pack("!I", target_id))
 
+        maintain_connections(peers + [guest], vote_deadline)
         server.send_signal(signal.SIGSTOP)
         try:
             _, status = os.waitpid(server.pid, os.WUNTRACED)
@@ -250,9 +261,11 @@ def test_idle_night():
                 assert recv_frame(peer)[0] == 0x22
             kind, request_id, status, body = recv_frame(peer)
             assert (kind, request_id, status) == (0x30, 0, 0)
-            assert struct.unpack("!BHQ", body)[:2] == (1, 30)
+            phase, duration, night_deadline = struct.unpack("!BHQ", body)
+            assert (phase, duration) == (1, 30)
             peer.settimeout(38)
 
+        maintain_connections(peers, night_deadline)
         for peer in peers:
             assert recv_frame(peer) == (0x34, 0, 0, b"\x00" * 4)
             kind, request_id, status, body = recv_frame(peer)

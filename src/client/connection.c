@@ -8,12 +8,6 @@
 #include <sys/socket.h>
 #include <time.h>
 
-enum {
-    CLIENT_PING_TYPE = 0xF0,
-    CLIENT_PONG_TYPE = 0xF1,
-    HEARTBEAT_BODY_SIZE = 16
-};
-
 bool update_clock(struct client *client)
 {
     struct timespec now;
@@ -68,13 +62,13 @@ static void queue_ping(struct client *client)
     struct ping_request *ping = &heartbeat->pings[heartbeat->ping_index];
     *ping = (struct ping_request){.id = next_request_id(client)};
     struct message_header header = {
-        .type = CLIENT_PING_TYPE,
-        .length = HEARTBEAT_BODY_SIZE,
+        .type = MSG_PING,
+        .length = PROTOCOL_HEARTBEAT_BODY_SIZE,
         .request_id = ping->id
     };
     protocol_encode_header(client->output, &header);
     protocol_put_u64(client->output + PROTOCOL_HEADER_SIZE + 8, 0);
-    client->queued = PROTOCOL_HEADER_SIZE + HEARTBEAT_BODY_SIZE;
+    client->queued = PROTOCOL_HEADER_SIZE + PROTOCOL_HEARTBEAT_BODY_SIZE;
     client->sent = 0;
 }
 
@@ -144,7 +138,8 @@ static bool receive_pong(struct client *client, const struct message_header *hea
     struct ping_request *ping = find_pending_ping(heartbeat, header->request_id);
     const uint8_t *body = client->input + PROTOCOL_HEADER_SIZE;
     if (ping == NULL || header->status != ERR_SUCCESS ||
-        header->length != HEARTBEAT_BODY_SIZE || protocol_get_u64(body) != ping->sent_ms) {
+        header->length != PROTOCOL_HEARTBEAT_BODY_SIZE ||
+        protocol_get_u64(body) != ping->sent_ms) {
         return false;
     }
     uint64_t rtt = client->now_ms - ping->sent_ms;
@@ -191,7 +186,7 @@ const char *read_server(int fd, struct client *client)
     if (client->received < PROTOCOL_HEADER_SIZE + (size_t)header.length) {
         return NULL;
     }
-    if (header.type == CLIENT_PONG_TYPE) {
+    if (header.type == MSG_PONG) {
         client->received = 0;
         return receive_pong(client, &header) ? NULL : "Unexpected heartbeat reply from server";
     }
@@ -223,7 +218,7 @@ const char *read_server(int fd, struct client *client)
 
 bool write_request(int fd, struct client *client)
 {
-    bool sending_ping = client->output[0] == CLIENT_PING_TYPE;
+    bool sending_ping = client->output[0] == MSG_PING;
     struct heartbeat *heartbeat = &client->heartbeat;
     struct ping_request *ping = &heartbeat->pings[heartbeat->ping_index];
     if (sending_ping && client->sent == 0) {

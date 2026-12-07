@@ -20,6 +20,7 @@
 enum {
     MAX_INVALID_FRAMES = 5,
     FRAME_TIMEOUT_MS = 10000,
+    SESSION_IDLE_TIMEOUT_MS = 15000,
     ACCEPT_RETRY_MS = 250
 };
 
@@ -53,7 +54,7 @@ static int prepare_signals(sigset_t *wait_mask)
     return sigaction(SIGPIPE, &action, NULL);
 }
 
-static void log_frame_error(int log_fd, const char *message)
+static void log_session_error(int log_fd, const char *message)
 {
     size_t length = strlen(message);
     if (log_fd != -1) {
@@ -126,8 +127,8 @@ static void close_failed_sessions(struct pollfd *slots, struct lobby *lobby, uin
     } while (closed);
 }
 
-static void mark_disconnected_sessions(const struct pollfd *slots, nfds_t count,
-                                       struct lobby *lobby)
+static void mark_failed_sessions(const struct pollfd *slots, nfds_t count,
+                                 struct lobby *lobby, int64_t now, int log_fd)
 {
     for (size_t i = 1; i < count; ++i) {
         const struct pollfd *slot = &slots[i];
@@ -135,7 +136,19 @@ static void mark_disconnected_sessions(const struct pollfd *slots, nfds_t count,
         if (slot->fd == -1 || session->closing) {
             continue;
         }
-        if (slot->revents & (POLLERR | POLLNVAL)) {
+        const char *timeout_reason = NULL;
+        if (session->frame_deadline_ms != 0 && now >= session->frame_deadline_ms) {
+            timeout_reason = "incomplete frame timed out";
+        } else if (now >= session->idle_deadline_ms) {
+            timeout_reason = "session idle timeout";
+        }
+        if (timeout_reason != NULL) {
+            char message[80];
+            snprintf(message, sizeof message, "Closing fd %d: %s\n",
+                     slot->fd, timeout_reason);
+            log_session_error(log_fd, message);
+            session->closing = true;
+        } else if (slot->revents & (POLLERR | POLLNVAL)) {
             session->closing = true;
         } else if (slot->revents & POLLRDHUP) {
             uint8_t byte;
@@ -185,8 +198,34 @@ static uint8_t handle_request(struct lobby *lobby, struct session *session,
     if (header->type == MSG_LOGIN_REQ) {
         return login(lobby, session, body, header->length);
     }
+    if (header->type == MSG_PING) {
+        if (header->length != PROTOCOL_HEARTBEAT_BODY_SIZE ||
+            protocol_get_u64(body + 8) != 0) {
+            return ERR_INVALID_PAYLOAD;
+        }
+        return session->id == 0 ? ERR_UNAUTHENTICATED : ERR_SUCCESS;
+    }
 
     return lobby_handle_request(lobby, session, header, now_ms, target, events);
+}
+
+static void queue_pong(struct session *session, uint32_t request_id)
+{
+    int64_t now = monotonic_ms();
+    struct message_header reply = {.request_id = request_id};
+    if (now < 0) {
+        reply.type = MSG_RESPONSE;
+        reply.status = ERR_INTERNAL;
+        session_queue_message(session, reply, NULL);
+        return;
+    }
+
+    uint8_t body[PROTOCOL_HEARTBEAT_BODY_SIZE];
+    memcpy(body, session->input + PROTOCOL_HEADER_SIZE, 8);
+    protocol_put_u64(body + 8, (uint64_t)now);
+    reply.type = MSG_PONG;
+    reply.length = sizeof body;
+    session_queue_message(session, reply, body);
 }
 
 static bool read_request(int fd, struct lobby *lobby, struct session *session,
@@ -206,7 +245,7 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
                              errno == EWOULDBLOCK);
     }
     if (session->received == 0) {
-        session->deadline_ms = now + FRAME_TIMEOUT_MS;
+        session->frame_deadline_ms = now + FRAME_TIMEOUT_MS;
     }
     session->received += (size_t)count;
     if (session->received < PROTOCOL_HEADER_SIZE) {
@@ -219,7 +258,7 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
         snprintf(message, sizeof message,
                  "Closing fd %d: frame body length %u exceeds %d bytes\n",
                  fd, (unsigned)header.length, PROTOCOL_MAX_BODY);
-        log_frame_error(log_fd, message);
+        log_session_error(log_fd, message);
         return false;
     }
     if (session->received < (size_t)PROTOCOL_HEADER_SIZE + header.length) {
@@ -227,6 +266,7 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
     }
 
     // Chỉ xử lý yêu cầu khi đã nhận đủ một khung.
+    session->idle_deadline_ms = now + SESSION_IDLE_TIMEOUT_MS;
     struct session *target = NULL;
     struct game_event_batch events = {0};
     uint8_t status = handle_request(lobby, session, &header, (uint64_t)now,
@@ -240,6 +280,8 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
     // Xếp phản hồi trước, rồi mới đẩy cập nhật phòng.
     if (status == ERR_SUCCESS && header.type == MSG_ROOM_LIST_REQ) {
         lobby_list_rooms(lobby, session, header.request_id);
+    } else if (status == ERR_SUCCESS && header.type == MSG_PING) {
+        queue_pong(session, header.request_id);
     } else {
         struct message_header reply = {
             .type = MSG_RESPONSE,
@@ -255,7 +297,7 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
         }
     }
     session->received = 0;
-    session->deadline_ms = 0;
+    session->frame_deadline_ms = 0;
     session->close_after_reply = session->invalid_frames >= MAX_INVALID_FRAMES;
     return true;
 }
@@ -285,15 +327,7 @@ static void service_session(const struct pollfd *slot, struct lobby *lobby,
     }
 
     short events = slot->revents;
-    if (session->deadline_ms != 0 && now >= session->deadline_ms) {
-        char message[80];
-        snprintf(message, sizeof message,
-                 "Closing fd %d: incomplete frame timed out\n", slot->fd);
-        log_frame_error(log_fd, message);
-        session->closing = true;
-    } else if (events & (POLLERR | POLLNVAL)) {
-        session->closing = true;
-    } else if (session->queued != 0 && (events & POLLOUT)) {
+    if (session->queued != 0 && (events & POLLOUT)) {
         session->closing = !write_reply(slot->fd, session);
     } else if (session->queued == 0 && (events & POLLIN)) {
         if (!read_request(slot->fd, lobby, session, now, log_fd)) {
@@ -309,7 +343,8 @@ enum accept_result {
     ACCEPT_RETRY_LATER
 };
 
-static enum accept_result accept_session(int listener, struct pollfd *slots)
+static enum accept_result accept_session(int listener, struct pollfd *slots,
+                                         struct lobby *lobby, int64_t now)
 {
     int client = accept(listener, NULL, NULL);
     if (client == -1) {
@@ -323,6 +358,7 @@ static enum accept_result accept_session(int listener, struct pollfd *slots)
         for (size_t i = 1; i <= MAX_SESSIONS; ++i) {
             if (slots[i].fd == -1) {
                 slots[i].fd = client;
+                lobby->sessions[i - 1].idle_deadline_ms = now + SESSION_IDLE_TIMEOUT_MS;
                 return ACCEPT_KEEP_LISTENING;
             }
         }
@@ -373,13 +409,15 @@ int serve_sessions(int listener, const char *bind_ip)
             count = i + 1;
             struct session *session = &lobby.sessions[i - 1];
             slots[i].events = session->queued != 0 ? POLLOUT : POLLIN | POLLRDHUP;
-            if (session->deadline_ms != 0) {
-                int64_t remaining = session->deadline_ms - now;
-                if (remaining <= 0) {
-                    timeout = 0;
-                } else if (timeout == -1 || remaining < timeout) {
-                    timeout = (int)remaining;
-                }
+            int64_t deadline = session->idle_deadline_ms;
+            if (session->frame_deadline_ms != 0 && session->frame_deadline_ms < deadline) {
+                deadline = session->frame_deadline_ms;
+            }
+            int64_t remaining = deadline - now;
+            if (remaining <= 0) {
+                timeout = 0;
+            } else if (timeout == -1 || remaining < timeout) {
+                timeout = (int)remaining;
             }
         }
 
@@ -413,8 +451,8 @@ int serve_sessions(int listener, const char *bind_ip)
             perror("clock_gettime");
             break;
         }
-        // Dọn EOF đã sẵn sàng trước khi START lấy danh sách người còn kết nối.
-        mark_disconnected_sessions(slots, count, &lobby);
+        // Dọn phiên lỗi hoặc quá hạn trước khi START đếm người còn kết nối.
+        mark_failed_sessions(slots, count, &lobby, now, log_fd);
         close_failed_sessions(slots, &lobby, (uint64_t)now);
         for (size_t i = 1; i < count; ++i) {
             service_session(&slots[i], &lobby, &lobby.sessions[i - 1], now, log_fd);
@@ -427,7 +465,7 @@ int serve_sessions(int listener, const char *bind_ip)
             break;
         }
         if ((slots[0].revents & POLLIN) &&
-            accept_session(listener, slots) == ACCEPT_RETRY_LATER) {
+            accept_session(listener, slots, &lobby, now) == ACCEPT_RETRY_LATER) {
             accept_retry_at = now + ACCEPT_RETRY_MS;
         }
     }

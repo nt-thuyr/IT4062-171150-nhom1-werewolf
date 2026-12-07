@@ -117,6 +117,21 @@ def recv_frame(sock):
     return kind, request_id, status, bytes(recv_exact(sock, size))
 
 
+def expect_pong(sock, request_id, client_send_ms):
+    kind, reply_id, status, body = recv_frame(sock)
+    assert (kind, reply_id, status, len(body)) == (0xF1, request_id, 0, 16)
+    echoed, server_now = struct.unpack("!QQ", body)
+    assert echoed == client_send_ms
+    return server_now
+
+
+def ping(sock, request_id=1000):
+    sent_ms = time.monotonic_ns() // 1_000_000
+    sock.sendall(frame(0xF0, request_id, struct.pack("!QQ", sent_ms, 0)))
+    server_now = expect_pong(sock, request_id, sent_ms)
+    assert sent_ms <= server_now <= time.monotonic_ns() // 1_000_000
+
+
 def forward_sample(source, destination, expected):
     data = recv_exact(source, len(expected))
     assert data == expected, f"Expected {expected.hex(' ')}, got {data.hex(' ')}"
@@ -147,13 +162,10 @@ def test_protocol_samples():
         assert (kind, request_id, status) == (0xF0, 2, 0)
         assert len(body) == 16 and body[8:] == bytes(8)
         server_peer.sendall(frame(kind, request_id, body))
-        kind, request_id, status, reply = recv_frame(server_peer)
-        assert request_id == 2
-        if kind == 0xF1:
-            assert status == 0 and len(reply) == 16 and reply[:8] == body[:8]
-        else:
-            assert (kind, status, reply) == (0xFF, 0x08, b"")
-        client_peer.sendall(frame(kind, request_id, reply, status))
+        client_send_ms = struct.unpack_from("!Q", body)[0]
+        server_now = expect_pong(server_peer, request_id, client_send_ms)
+        assert client_send_ms <= server_now <= time.monotonic_ns() // 1_000_000
+        client_peer.sendall(frame(0xF1, request_id, struct.pack("!QQ", client_send_ms, server_now)))
 
         # LIST dùng request ID kế tiếp trên cùng kết nối.
         command(client, "list")
@@ -163,7 +175,7 @@ def test_protocol_samples():
 
         client.stdin.close()
         assert client.wait(timeout=4) == 0
-    print("PASS: client and server match the documented LOGIN and LIST bytes")
+    print("PASS: client and server match the documented LOGIN, PING/PONG and LIST bytes")
 
 
 def test_wire(server):
@@ -253,6 +265,58 @@ def expect_room_members(peer, names):
     assert offset == len(body) and list(members) == names
     assert host_id == members[names[0]]
     return room_id, members
+
+
+def test_heartbeat_timeout():
+    with ExitStack() as stack:
+        silent = stack.enter_context(socket.create_connection(ADDRESS, timeout=8))
+        anonymous = stack.enter_context(socket.create_connection(ADDRESS, timeout=8))
+        ping_body = struct.pack("!QQ", 123, 0)
+        anonymous.sendall(frame(0xF0, 1, ping_body))
+        assert recv_frame(anonymous) == (0xFF, 1, 0x01, b"")
+
+        host = login_peer(stack, b"paused")
+        member = login_peer(stack, b"member")
+        other_host = login_peer(stack, b"other")
+        host.sendall(frame(0xF0, 2, ping_body[:-1]))
+        assert recv_frame(host) == (0xFF, 2, 0x08, b"")
+        host.sendall(frame(0xF0, 3, struct.pack("!QQ", 123, 1)))
+        assert recv_frame(host) == (0xFF, 3, 0x08, b"")
+        host.sendall(frame(0xF0, 4, ping_body))
+        assert expect_pong(host, 4, 123) > 0
+
+        host.sendall(frame(4, 5, b"\x04main\x05"))
+        host_last_activity = time.monotonic()
+        assert recv_frame(host) == (0xFF, 5, 0, b"")
+        room, _ = expect_room_members(host, [b"paused"])
+        member.sendall(frame(5, 2, struct.pack("!I", room)))
+        assert recv_frame(member) == (0xFF, 2, 0, b"")
+        for peer in (host, member):
+            expect_room_members(peer, [b"paused", b"member"])
+        other_host.sendall(frame(4, 2, b"\x05other\x05"))
+        assert recv_frame(other_host) == (0xFF, 2, 0, b"")
+        other_room, _ = expect_room_members(other_host, [b"other"])
+
+        for request_id in (10, 11):
+            time.sleep(5)
+            ping(member, request_id)
+            ping(other_host, request_id)
+
+        host.settimeout(8)
+        assert host.recv(1) == b""
+        assert 14.5 <= time.monotonic() - host_last_activity <= 18
+        assert expect_room_members(member, [b"member"])[0] == room
+        assert silent.recv(1) == b""
+        assert anonymous.recv(1) == b""
+        ping(member, 12)
+        ping(other_host, 12)
+
+        replacement = login_peer(stack, b"paused")
+        replacement.sendall(frame(5, 2, struct.pack("!I", other_room)))
+        assert recv_frame(replacement) == (0xFF, 2, 0, b"")
+        for peer in (other_host, replacement):
+            expect_room_members(peer, [b"other", b"paused"])
+    print("PASS: idle connections time out at 15 seconds; host transfers and another room keeps working")
 
 
 def test_room_administration():
@@ -454,6 +518,7 @@ def main():
         initial_count = len(os.listdir(descriptors))
         test_demo()
         test_protocol_samples()
+        test_heartbeat_timeout()
         test_wire(server)
         test_room_capacity_and_display()
         test_room_administration()

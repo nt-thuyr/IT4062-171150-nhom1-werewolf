@@ -15,7 +15,8 @@ struct session {
     size_t received;
     size_t sent;
     size_t queued;
-    int64_t deadline_ms;
+    int64_t frame_deadline_ms;
+    int64_t idle_deadline_ms;
     unsigned invalid_frames;
     bool close_after_reply;
     bool closing;

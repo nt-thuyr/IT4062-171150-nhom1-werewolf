@@ -62,4 +62,6 @@ Khi nhiều phiên trong cùng phòng đã được đánh dấu đóng, server 
 | `0xF1 MSG_PONG` | S→C | `client_send_ms:u64` giữ nguyên, `server_now_ms:u64` (monotonic của server) |
 | `0xFF MSG_RESPONSE` | S→C | Rỗng, kết quả nằm trong `status` |
 
+Client gửi `MSG_PING` ngay sau khi đăng nhập và mỗi 5 giây. `MSG_PONG` giữ nguyên `request_id` và `client_send_ms`. Server đóng phiên sau 15 giây không nhận đủ một khung, tính từ lúc chấp nhận kết nối hoặc lúc nhận xong khung gần nhất. Khung nhận dở vẫn có hạn riêng 10 giây tính từ byte đầu. Server chờ đến hạn gần nhất của phiên hoặc pha và dọn phiên im lặng theo cùng đường xử lý mất kết nối.
+
 Mã `status` định nghĩa trong [include/protocol.h](../include/protocol.h).
