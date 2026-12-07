@@ -28,6 +28,7 @@ struct session {
 // Xếp phản hồi vào bộ đệm gửi của phiên.
 void session_queue_message(struct session *session, struct message_header header,
                            const uint8_t *body);
+void server_log_error(const char *message);
 int serve_sessions(int listener, const char *bind_ip);
 
 #endif

@@ -1,7 +1,18 @@
 #include "server/lobby.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/random.h>
+
+static void log_game_error(const struct room *room, const char *operation,
+                           enum game_result result)
+{
+    char message[96];
+    snprintf(message, sizeof message, "Room %" PRIu32 ": game %s failed (0x%02X)\n",
+             room->id, operation, (unsigned)result);
+    server_log_error(message);
+}
 
 // Thành viên đầu tiên luôn là Chủ phòng.
 static void broadcast_room(const struct room *room)
@@ -62,8 +73,11 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
 
     if (departing_count != 0) {
         struct game_event_batch events = {0};
-        if (game_handle_players_left(&room->game, departing_ids, departing_count, now_ms, &events) ==
-            GAME_RESULT_OK && room->count != 0) {
+        enum game_result result = game_handle_players_left(
+            &room->game, departing_ids, departing_count, now_ms, &events);
+        if (result != GAME_RESULT_OK) {
+            log_game_error(room, "player departure", result);
+        } else if (room->count != 0) {
             lobby_send_game_events(room, &events);
         }
     }
@@ -199,8 +213,11 @@ static void handle_room_timeout(struct room *room, uint64_t now_ms)
 {
     if (game_next_deadline_ms(&room->game) <= now_ms) {
         struct game_event_batch events = {0};
-        if (game_handle_timeout(&room->game, now_ms, &events) == GAME_RESULT_OK) {
+        enum game_result result = game_handle_timeout(&room->game, now_ms, &events);
+        if (result == GAME_RESULT_OK) {
             lobby_send_game_events(room, &events);
+        } else {
+            log_game_error(room, "timeout", result);
         }
     }
 }

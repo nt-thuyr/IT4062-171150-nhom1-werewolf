@@ -25,6 +25,7 @@ enum {
 };
 
 static volatile sig_atomic_t stop_requested;
+static int log_fd = -1;
 
 static void request_stop(int signal_number)
 {
@@ -54,7 +55,7 @@ static int prepare_signals(sigset_t *wait_mask)
     return sigaction(SIGPIPE, &action, NULL);
 }
 
-static void log_session_error(int log_fd, const char *message)
+void server_log_error(const char *message)
 {
     size_t length = strlen(message);
     if (log_fd != -1) {
@@ -128,7 +129,7 @@ static void close_failed_sessions(struct pollfd *slots, struct lobby *lobby, uin
 }
 
 static void mark_failed_sessions(const struct pollfd *slots, nfds_t count,
-                                 struct lobby *lobby, int64_t now, int log_fd)
+                                 struct lobby *lobby, int64_t now)
 {
     for (size_t i = 1; i < count; ++i) {
         const struct pollfd *slot = &slots[i];
@@ -146,7 +147,7 @@ static void mark_failed_sessions(const struct pollfd *slots, nfds_t count,
             char message[80];
             snprintf(message, sizeof message, "Closing fd %d: %s\n",
                      slot->fd, timeout_reason);
-            log_session_error(log_fd, message);
+            server_log_error(message);
             session->closing = true;
         } else if (slot->revents & (POLLERR | POLLNVAL)) {
             session->closing = true;
@@ -229,7 +230,7 @@ static void queue_pong(struct session *session, uint32_t request_id)
 }
 
 static bool read_request(int fd, struct lobby *lobby, struct session *session,
-                         int64_t now, int log_fd)
+                         int64_t now)
 {
     struct message_header header;
     size_t target_size = PROTOCOL_HEADER_SIZE;
@@ -258,7 +259,7 @@ static bool read_request(int fd, struct lobby *lobby, struct session *session,
         snprintf(message, sizeof message,
                  "Closing fd %d: frame body length %u exceeds %d bytes\n",
                  fd, (unsigned)header.length, PROTOCOL_MAX_BODY);
-        log_session_error(log_fd, message);
+        server_log_error(message);
         return false;
     }
     if (session->received < (size_t)PROTOCOL_HEADER_SIZE + header.length) {
@@ -320,7 +321,7 @@ static bool write_reply(int fd, struct session *session)
 }
 
 static void service_session(const struct pollfd *slot, struct lobby *lobby,
-                            struct session *session, int64_t now, int log_fd)
+                            struct session *session, int64_t now)
 {
     if (slot->fd == -1 || session->closing) {
         return;
@@ -330,11 +331,24 @@ static void service_session(const struct pollfd *slot, struct lobby *lobby,
     if (session->queued != 0 && (events & POLLOUT)) {
         session->closing = !write_reply(slot->fd, session);
     } else if (session->queued == 0 && (events & POLLIN)) {
-        if (!read_request(slot->fd, lobby, session, now, log_fd)) {
+        if (!read_request(slot->fd, lobby, session, now)) {
             session->closing = true;
         }
     } else if (events & POLLHUP) {
         session->closing = true;
+    }
+}
+
+static void service_ready_sessions(struct pollfd *slots, nfds_t count,
+                                   struct lobby *lobby, int64_t now)
+{
+    for (size_t i = 1; i < count; ++i) {
+        if (slots[i].fd == -1 || slots[i].revents == 0) {
+            continue;
+        }
+        service_session(&slots[i], lobby, &lobby->sessions[i - 1], now);
+        // Một thông báo có thể làm đầy bộ đệm của phiên khác trong cùng phòng.
+        close_failed_sessions(slots, lobby, (uint64_t)now);
     }
 }
 
@@ -384,7 +398,7 @@ int serve_sessions(int listener, const char *bind_ip)
         return -1;
     }
     // Mở lại stderr để bật O_NONBLOCK riêng cho đường ghi log.
-    int log_fd = open("/proc/self/fd/2", O_WRONLY | O_NONBLOCK | O_APPEND | O_CLOEXEC);
+    log_fd = open("/proc/self/fd/2", O_WRONLY | O_NONBLOCK | O_APPEND | O_CLOEXEC);
     printf("Listening on %s:%d\n", bind_ip, WEREWOLF_PORT);
     fflush(stdout);
 
@@ -451,15 +465,12 @@ int serve_sessions(int listener, const char *bind_ip)
             perror("clock_gettime");
             break;
         }
-        // Dọn phiên lỗi hoặc quá hạn trước khi START đếm người còn kết nối.
-        mark_failed_sessions(slots, count, &lobby, now, log_fd);
+        // Gom các phiên đã lỗi trong lượt poll trước khi xử lý yêu cầu.
+        mark_failed_sessions(slots, count, &lobby, now);
         close_failed_sessions(slots, &lobby, (uint64_t)now);
-        for (size_t i = 1; i < count; ++i) {
-            service_session(&slots[i], &lobby, &lobby.sessions[i - 1], now, log_fd);
-        }
-        // Dọn phiên lỗi và cập nhật phòng trước khi nhận kết nối mới.
-        close_failed_sessions(slots, &lobby, (uint64_t)now);
+        service_ready_sessions(slots, count, &lobby, now);
         lobby_handle_game_timeouts(&lobby, (uint64_t)now);
+        close_failed_sessions(slots, &lobby, (uint64_t)now);
         if (slots[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             fputs("Listening socket failed\n", stderr);
             break;
@@ -477,6 +488,7 @@ int serve_sessions(int listener, const char *bind_ip)
     }
     if (log_fd != -1) {
         close(log_fd);
+        log_fd = -1;
     }
     return stop_requested ? 0 : -1;
 }

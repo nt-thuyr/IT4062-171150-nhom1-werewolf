@@ -14,8 +14,9 @@ GAME_NIGHT_TEST := $(BUILD_DIR)/test_game_night
 GAME_WIN_TEST := $(BUILD_DIR)/test_game_win
 GAME_DAY_TEST := $(BUILD_DIR)/test_game_day
 GAME_LEAVE_TEST := $(BUILD_DIR)/test_game_leave
+SERVER_SESSION_TEST := $(BUILD_DIR)/test_server_session
 
-.PHONY: all clean test-game
+.PHONY: all clean test-game test-server
 
 all: $(BUILD_DIR)/server $(BUILD_DIR)/client
 
@@ -40,6 +41,9 @@ $(GAME_DAY_TEST): tests/game_day.c src/server/game.c include/server/game.h inclu
 $(GAME_LEAVE_TEST): tests/game_leave.c src/server/game.c include/server/game.h include/protocol.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
+$(SERVER_SESSION_TEST): tests/server_session.c src/server/session.c src/server/lobby.c src/server/game.c include/server/session.h include/server/lobby.h include/server/game.h $(COMMON_SOURCE) $(COMMON_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/server_session.c src/server/lobby.c src/server/game.c $(COMMON_SOURCE) $(LDLIBS)
+
 test-game: $(GAME_TEST) $(GAME_NIGHT_TEST) $(GAME_WIN_TEST) $(GAME_DAY_TEST) $(GAME_LEAVE_TEST)
 	./$(GAME_TEST)
 	./$(GAME_NIGHT_TEST)
@@ -47,8 +51,11 @@ test-game: $(GAME_TEST) $(GAME_NIGHT_TEST) $(GAME_WIN_TEST) $(GAME_DAY_TEST) $(G
 	./$(GAME_DAY_TEST)
 	./$(GAME_LEAVE_TEST)
 
+test-server: $(SERVER_SESSION_TEST)
+	./$(SERVER_SESSION_TEST)
+
 $(BUILD_DIR):
 	mkdir -p $@
 
 clean:
-	$(RM) $(BUILD_DIR)/server $(BUILD_DIR)/client $(GAME_TEST) $(GAME_NIGHT_TEST) $(GAME_WIN_TEST) $(GAME_DAY_TEST) $(GAME_LEAVE_TEST)
+	$(RM) $(BUILD_DIR)/server $(BUILD_DIR)/client $(GAME_TEST) $(GAME_NIGHT_TEST) $(GAME_WIN_TEST) $(GAME_DAY_TEST) $(GAME_LEAVE_TEST) $(SERVER_SESSION_TEST)
