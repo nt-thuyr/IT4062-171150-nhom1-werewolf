@@ -4,8 +4,10 @@ CFLAGS ?= -std=c11 -Wall -Wextra
 BUILD_DIR := build
 COMMON_SOURCE := src/common/protocol.c
 COMMON_HEADERS := include/net_config.h include/protocol.h
-CLIENT_TUI_SOURCE := src/client/tui.c
-CLIENT_TUI_HEADERS := include/client/tui.h
+CLIENT_SOURCES := src/client/main.c src/client/lobby.c src/client/commands.c \
+                  src/client/connection.c src/client/display.c src/client/game.c \
+                  src/client/tui.c
+CLIENT_HEADERS := include/client/lobby.h include/client/tui.h src/client/client_internal.h
 CLIENT_LDLIBS ?= -lncursesw
 GAME_TEST := $(BUILD_DIR)/test_game
 GAME_NIGHT_TEST := $(BUILD_DIR)/test_game_night
@@ -20,7 +22,7 @@ all: $(BUILD_DIR)/server $(BUILD_DIR)/client
 $(BUILD_DIR)/server: src/server/main.c src/server/session.c include/server/session.h src/server/lobby.c include/server/lobby.h src/server/game.c include/server/game.h $(COMMON_SOURCE) $(COMMON_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
-$(BUILD_DIR)/client: src/client/main.c src/client/lobby.c include/client/lobby.h $(CLIENT_TUI_SOURCE) $(CLIENT_TUI_HEADERS) $(COMMON_SOURCE) $(COMMON_HEADERS) | $(BUILD_DIR)
+$(BUILD_DIR)/client: $(CLIENT_SOURCES) $(CLIENT_HEADERS) $(COMMON_SOURCE) $(COMMON_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS) $(CLIENT_LDLIBS)
 
 $(GAME_TEST): tests/game.c src/server/game.c include/server/game.h include/protocol.h | $(BUILD_DIR)
