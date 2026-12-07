@@ -78,7 +78,7 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
         if (result != GAME_RESULT_OK) {
             log_game_error(room, "player departure", result);
         } else if (room->count != 0) {
-            lobby_send_game_events(room, &events);
+            lobby_apply_game_result(room, &events);
         }
     }
     if (room->count == 0) {
@@ -215,32 +215,21 @@ static void handle_room_timeout(struct room *room, uint64_t now_ms)
         struct game_event_batch events = {0};
         enum game_result result = game_handle_timeout(&room->game, now_ms, &events);
         if (result == GAME_RESULT_OK) {
-            lobby_send_game_events(room, &events);
+            lobby_apply_game_result(room, &events);
         } else {
             log_game_error(room, "timeout", result);
         }
     }
 }
 
-uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
-                             const struct message_header *header,
-                             uint64_t now_ms, struct session **target,
-                             struct game_event_batch *events)
+static uint8_t handle_room_selection(struct lobby *lobby, struct session *session,
+                                     const struct message_header *header)
 {
     const uint8_t *body = session->input + PROTOCOL_HEADER_SIZE;
     char name[PROTOCOL_MAX_NAME + 1];
-    size_t offset = 0;
     uint8_t capacity = 0;
-    struct game_command command = {0};
-    switch (header->type) {
-    case MSG_ROOM_LIST_REQ:
-    case MSG_LEAVE_ROOM_REQ:
-    case MSG_START_GAME_REQ:
-        if (header->length != 0) {
-            return ERR_INVALID_PAYLOAD;
-        }
-        break;
-    case MSG_CREATE_ROOM_REQ:
+    if (header->type == MSG_CREATE_ROOM_REQ) {
+        size_t offset = 0;
         if (!protocol_get_name(body, header->length, &offset, name) ||
             offset + 1 != header->length) {
             return ERR_INVALID_PAYLOAD;
@@ -249,26 +238,69 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
         if (capacity < PROTOCOL_MIN_PLAYERS || capacity > PROTOCOL_MAX_PLAYERS) {
             return ERR_INVALID_PAYLOAD;
         }
-        break;
-    case MSG_JOIN_ROOM_REQ:
-    case MSG_KICK_REQ:
-        if (header->length != 4) {
+    } else if (header->length != (header->type == MSG_JOIN_ROOM_REQ ? 4 : 0)) {
+        return ERR_INVALID_PAYLOAD;
+    }
+
+    if (session->id == 0) {
+        return ERR_UNAUTHENTICATED;
+    }
+    if (session->room != NULL) {
+        return ERR_UNAUTHORIZED;
+    }
+    if (header->type == MSG_CREATE_ROOM_REQ) {
+        return create_room(lobby, session, name, capacity);
+    }
+    if (header->type == MSG_JOIN_ROOM_REQ) {
+        return join_room(lobby, session, protocol_get_u32(body));
+    }
+    return ERR_SUCCESS;
+}
+
+static uint8_t handle_host_request(struct lobby *lobby, struct session *session,
+                                   const struct message_header *header, uint64_t now_ms,
+                                   struct session **target, struct game_event_batch *events)
+{
+    const uint8_t *body = session->input + PROTOCOL_HEADER_SIZE;
+    char name[PROTOCOL_MAX_NAME + 1];
+    if (header->type == MSG_INVITE_REQ) {
+        size_t offset = 0;
+        if (!protocol_get_name(body, header->length, &offset, name) ||
+            offset != header->length) {
             return ERR_INVALID_PAYLOAD;
         }
-        break;
-    case MSG_NIGHT_ACTION_REQ:
-    case MSG_DAY_VOTE_REQ:
-        if (header->length != 4) {
-            return ERR_INVALID_PAYLOAD;
-        }
-        if (header->type == MSG_NIGHT_ACTION_REQ) {
-            command.type = GAME_COMMAND_NIGHT_ACTION;
-            command.data.night_action.target_player_id = protocol_get_u32(body);
-        } else {
-            command.type = GAME_COMMAND_DAY_VOTE;
-            command.data.day_vote.target_player_id = protocol_get_u32(body);
-        }
-        break;
+    } else if (header->length != (header->type == MSG_KICK_REQ ? 4 : 0)) {
+        return ERR_INVALID_PAYLOAD;
+    }
+
+    if (session->id == 0) {
+        return ERR_UNAUTHENTICATED;
+    }
+    struct room *room = session->room;
+    if (room == NULL || room->members[0] != session) {
+        return ERR_UNAUTHORIZED;
+    }
+    if (room->game.initialized) {
+        return ERR_GAME_RUNNING;
+    }
+    if (header->type == MSG_START_GAME_REQ) {
+        return start_game(room, now_ms, events);
+    }
+    if (header->type == MSG_INVITE_REQ) {
+        *target = find_invitee(lobby, name);
+    } else {
+        *target = find_kick_target(room, protocol_get_u32(body));
+    }
+    return *target == NULL ? ERR_INVALID_TARGET : ERR_SUCCESS;
+}
+
+static uint8_t handle_game_request(struct session *session,
+                                   const struct message_header *header,
+                                   uint64_t now_ms, struct game_event_batch *events)
+{
+    const uint8_t *body = session->input + PROTOCOL_HEADER_SIZE;
+    struct game_command command = {0};
+    switch (header->type) {
     case MSG_CHAT_MSG:
         if (header->length < 2 || header->length > 1 + GAME_MAX_CHAT_BYTES ||
             body[0] > GAME_CHAT_WEREWOLF ||
@@ -280,63 +312,69 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
         command.data.chat.message = body + 1;
         command.data.chat.message_length = header->length - 1;
         break;
-    case MSG_INVITE_REQ:
-        if (!protocol_get_name(body, header->length, &offset, name) ||
-            offset != header->length) {
+    case MSG_NIGHT_ACTION_REQ:
+        if (header->length != 4) {
             return ERR_INVALID_PAYLOAD;
         }
+        command.type = GAME_COMMAND_NIGHT_ACTION;
+        command.data.night_action.target_player_id = protocol_get_u32(body);
+        break;
+    case MSG_DAY_VOTE_REQ:
+        if (header->length != 4) {
+            return ERR_INVALID_PAYLOAD;
+        }
+        command.type = GAME_COMMAND_DAY_VOTE;
+        command.data.day_vote.target_player_id = protocol_get_u32(body);
         break;
     default:
         return ERR_INVALID_PAYLOAD;
     }
 
-    // Kiểm tra phiên và quyền trước khi thao tác phòng.
     if (session->id == 0) {
         return ERR_UNAUTHENTICATED;
     }
     struct room *room = session->room;
-    if (header->type == MSG_LEAVE_ROOM_REQ) {
-        if (room == NULL) {
-            return ERR_UNAUTHORIZED;
-        }
-        handle_room_timeout(room, now_ms);
-        return ERR_SUCCESS;
-    }
-    if (command.type != GAME_COMMAND_NONE) {
-        if (room == NULL) {
-            return ERR_UNAUTHORIZED;
-        }
-        if (!room->game.initialized) {
-            return ERR_WRONG_PHASE;
-        }
-        return game_handle_command(&room->game, session->id, now_ms, &command, events);
-    }
-    if (header->type == MSG_INVITE_REQ || header->type == MSG_KICK_REQ ||
-        header->type == MSG_START_GAME_REQ) {
-        if (room == NULL || room->members[0] != session) {
-            return ERR_UNAUTHORIZED;
-        }
-        if (room->game.initialized) {
-            return ERR_GAME_RUNNING;
-        }
-        if (header->type == MSG_START_GAME_REQ) {
-            return start_game(room, now_ms, events);
-        }
-        *target = header->type == MSG_INVITE_REQ
-            ? find_invitee(lobby, name)
-            : find_kick_target(room, protocol_get_u32(body));
-        return *target == NULL ? ERR_INVALID_TARGET : ERR_SUCCESS;
-    }
-    if (room != NULL) {
+    if (room == NULL) {
         return ERR_UNAUTHORIZED;
     }
+    if (!room->game.initialized) {
+        return ERR_WRONG_PHASE;
+    }
+    return game_handle_command(&room->game, session->id, now_ms, &command, events);
+}
+
+uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
+                             const struct message_header *header,
+                             uint64_t now_ms, struct session **target,
+                             struct game_event_batch *events)
+{
+    // Kiểm tra payload trước đăng nhập để giữ thứ tự ưu tiên mã lỗi.
     switch (header->type) {
     case MSG_ROOM_LIST_REQ:
-        return ERR_SUCCESS;
     case MSG_CREATE_ROOM_REQ:
-        return create_room(lobby, session, name, capacity);
     case MSG_JOIN_ROOM_REQ:
-        return join_room(lobby, session, protocol_get_u32(body));
+        return handle_room_selection(lobby, session, header);
+    case MSG_START_GAME_REQ:
+    case MSG_INVITE_REQ:
+    case MSG_KICK_REQ:
+        return handle_host_request(lobby, session, header, now_ms, target, events);
+    case MSG_NIGHT_ACTION_REQ:
+    case MSG_DAY_VOTE_REQ:
+    case MSG_CHAT_MSG:
+        return handle_game_request(session, header, now_ms, events);
+    case MSG_LEAVE_ROOM_REQ:
+        if (header->length != 0) {
+            return ERR_INVALID_PAYLOAD;
+        }
+        if (session->id == 0) {
+            return ERR_UNAUTHENTICATED;
+        }
+        if (session->room == NULL) {
+            return ERR_UNAUTHORIZED;
+        }
+        // Chốt pha đã hết hạn trước để lệnh rời không làm đổi kết quả pha đó.
+        handle_room_timeout(session->room, now_ms);
+        return ERR_SUCCESS;
     default:
         return ERR_INVALID_PAYLOAD;
     }
@@ -417,13 +455,14 @@ static void send_game_event(const struct room *room, const struct game_event *ev
     }
 }
 
-void lobby_send_game_events(struct room *room,
-                            const struct game_event_batch *events)
+void lobby_apply_game_result(struct room *room,
+                             const struct game_event_batch *events)
 {
     for (size_t i = 0; i < events->count; ++i) {
         send_game_event(room, &events->events[i]);
     }
     if (game_is_over(&room->game)) {
+        // Báo kết quả ván trước để client hiển thị kết quả rồi mới cập nhật phòng chờ.
         room->game = (struct game){0};
         broadcast_room(room);
     }
@@ -448,8 +487,8 @@ void lobby_handle_game_timeouts(struct lobby *lobby, uint64_t now_ms)
     }
 }
 
-void lobby_finish_request(struct session *session, uint8_t type, uint64_t now_ms,
-                          struct session *target)
+void lobby_apply_after_response(struct session *session, uint8_t type,
+                                uint64_t now_ms, struct session *target)
 {
     switch (type) {
     case MSG_CREATE_ROOM_REQ:

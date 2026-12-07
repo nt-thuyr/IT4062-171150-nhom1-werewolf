@@ -28,10 +28,10 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
                              uint64_t now_ms, struct session **target,
                              struct game_event_batch *events);
 // Gọi sau khi đã xếp phản hồi thành công để giữ thứ tự thông báo trên TCP.
-void lobby_finish_request(struct session *session, uint8_t type, uint64_t now_ms,
-                          struct session *target);
-void lobby_send_game_events(struct room *room,
-                            const struct game_event_batch *events);
+void lobby_apply_after_response(struct session *session, uint8_t type,
+                                uint64_t now_ms, struct session *target);
+void lobby_apply_game_result(struct room *room,
+                             const struct game_event_batch *events);
 uint64_t lobby_next_game_deadline(const struct lobby *lobby);
 void lobby_handle_game_timeouts(struct lobby *lobby, uint64_t now_ms);
 
