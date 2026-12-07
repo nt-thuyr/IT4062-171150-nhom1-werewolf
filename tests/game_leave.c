@@ -276,6 +276,36 @@ static bool test_leaving_villager_can_give_wolves_win(void)
     return true;
 }
 
+static bool test_winner_is_evaluated_after_all_departures(void)
+{
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(init_game(&game, 5));
+    struct game_player *wolf = find_role(&game, GAME_ROLE_WEREWOLF, 0);
+    struct game_player *villager = find_role(&game, GAME_ROLE_VILLAGER, 0);
+    struct game_player *seer = find_role(&game, GAME_ROLE_SEER, 0);
+    struct game_player *guard = find_role(&game, GAME_ROLE_GUARD, 0);
+    CHECK(wolf && villager && seer && guard);
+    seer->alive = false;
+    guard->alive = false;
+
+    uint32_t departing[] = {villager->id, wolf->id};
+    CHECK(game_handle_players_left(&game, departing, 2, 2000, &events) ==
+          GAME_RESULT_OK);
+    CHECK(!villager->connected && !wolf->connected);
+    CHECK(game_is_over(&game) && game.winner == GAME_FACTION_VILLAGE);
+    CHECK(events.count == 1 && events.events[0].type == GAME_EVENT_GAME_OVER);
+    const struct game_event *over = &events.events[0];
+    CHECK(over->data.game_over.winner == GAME_FACTION_VILLAGE);
+    CHECK(over->recipient_count == 3);
+    for (size_t i = 0; i < over->recipient_count; ++i)
+    {
+        CHECK(over->recipient_ids[i] != villager->id &&
+              over->recipient_ids[i] != wolf->id);
+    }
+    return true;
+}
+
 static bool test_duplicate_and_unknown_leave(void)
 {
     struct game game = {0};
@@ -301,6 +331,7 @@ int main(void)
         !test_dead_player_leave_only_disconnects() ||
         !test_leaving_wolf_ends_game() ||
         !test_leaving_villager_can_give_wolves_win() ||
+        !test_winner_is_evaluated_after_all_departures() ||
         !test_duplicate_and_unknown_leave())
     {
         return 1;

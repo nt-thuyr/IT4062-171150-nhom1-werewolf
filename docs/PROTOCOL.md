@@ -50,6 +50,10 @@
 
 Khi một người rời ván, `ROOM_UPDATE` đi trước các sự kiện ván phát sinh.
 
+Nếu pha đã hết hạn khi server xử lý `LEAVE_ROOM_REQ`, server chốt pha trước. Sau đó server phản hồi yêu cầu rời và cập nhật danh sách phòng.
+
+Khi nhiều phiên trong cùng phòng đã được đánh dấu đóng, server gỡ cả nhóm và gửi `ROOM_UPDATE` với danh sách thành viên và Chủ phòng còn lại. Lõi game cập nhật tất cả người rời trước khi xét thắng hoặc kiểm tra đủ lượt đêm. Nếu ván kết thúc do lượt dọn này, các thành viên còn lại nhận `ROOM_UPDATE`, `GAME_OVER`, rồi `ROOM_UPDATE` khi phòng về chờ.
+
 ## Heartbeat và phản hồi chung
 
 | Type | Hướng | Body |

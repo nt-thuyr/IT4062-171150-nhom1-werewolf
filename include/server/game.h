@@ -263,6 +263,12 @@ enum game_result game_handle_player_left(struct game *game,
                                          uint32_t player_id, uint64_t now_ms,
                                          struct game_event_batch *events);
 
+/* Cập nhật tất cả người rời trong cùng lượt dọn trước khi xét thắng/chốt đêm. */
+enum game_result game_handle_players_left(struct game *game,
+                                          const uint32_t *player_ids,
+                                          size_t count, uint64_t now_ms,
+                                          struct game_event_batch *events);
+
 /*
  * Xét thắng từ trạng thái sống/chết hiện tại. Hàm nối GAME_OVER vào batch đang
  * có để giữ thứ tự sau NIGHT_RESULT hoặc DAY_RESULT; không xóa events->count.

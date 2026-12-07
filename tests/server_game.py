@@ -15,6 +15,106 @@ def request(peer, kind, request_id, body=b"", status=0):
     assert response == (0xFF, request_id, status, b""), response
 
 
+def open_five_player_match(stack, prefix):
+    names = [prefix + str(i).encode() for i in range(5)]
+    peers = [login_peer(stack, name) for name in names]
+    host = peers[0]
+    request(host, 0x04, 2, bytes([len(prefix)]) + prefix + b"\x05")
+    room_id, _ = expect_room_members(host, names[:1])
+    for joined, peer in enumerate(peers[1:], start=2):
+        request(peer, 0x05, 2, struct.pack("!I", room_id))
+        for member in peers[:joined]:
+            _, players = expect_room_members(member, names[:joined])
+    request(host, 0x14, 3)
+    roles = []
+    for peer in peers:
+        kind, request_id, status, body = recv_frame(peer)
+        assert (kind, request_id, status) == (0x20, 0, 0)
+        roles.append(body[0])
+        if body[0] == 1:
+            assert recv_frame(peer)[0] == 0x22
+        kind, request_id, status, body = recv_frame(peer)
+        assert (kind, request_id, status) == (0x30, 0, 0)
+        assert struct.unpack("!BHQ", body)[:2] == (1, 30)
+    return room_id, names, peers, [players[name] for name in names], roles
+
+
+def disconnect_together(server, *peers):
+    server.send_signal(signal.SIGSTOP)
+    try:
+        _, status = os.waitpid(server.pid, os.WUNTRACED)
+        assert os.WIFSTOPPED(status)
+        for peer in peers:
+            peer.shutdown(socket.SHUT_WR)
+    finally:
+        server.send_signal(signal.SIGCONT)
+
+
+def test_room_update_precedes_game_over_on_multiple_disconnects():
+    with ExitStack() as stack:
+        server = launch(stack, "./build/server")
+        wait_output(server, b"Listening on ")
+        _, _, other_peers, other_ids, other_roles = open_five_player_match(stack, b"other")
+        for attempt in range(24):
+            with ExitStack() as room_stack:
+                prefix = f"end{attempt}-".encode()
+                room_id, names, peers, _, roles = open_five_player_match(room_stack, prefix)
+                wolf = roles.index(1)
+                if wolf == len(peers) - 1:
+                    continue
+                second = wolf + 1
+                disconnect_together(server, peers[wolf], peers[second])
+                survivors = [i for i in range(len(peers)) if i not in (wolf, second)]
+                remaining_names = [names[i] for i in survivors]
+                for i in survivors:
+                    assert expect_room_members(peers[i], remaining_names)[0] == room_id
+                    assert recv_frame(peers[i]) == (0x38, 0, 0, b"\x01")
+                    assert expect_room_members(peers[i], remaining_names)[0] == room_id
+                request(peers[survivors[0]], 0x14, 10, status=0x0A)
+                seer = other_roles.index(3)
+                wolf_id = other_ids[other_roles.index(1)]
+                request(other_peers[seer], 0x31, 10, struct.pack("!I", wolf_id))
+                assert recv_frame(other_peers[seer]) == (0x32, 0, 0, struct.pack("!IB", wolf_id, 1))
+                break
+        else:
+            raise AssertionError("Expected a wolf in an earlier connection slot")
+    print("PASS: room update precedes GAME_OVER on simultaneous EOF; other room still plays")
+
+
+def test_night_excludes_target_disconnected_in_same_poll():
+    with ExitStack() as stack:
+        server = launch(stack, "./build/server")
+        wait_output(server, b"Listening on ")
+        for attempt in range(24):
+            with ExitStack() as room_stack:
+                prefix = f"night{attempt}-".encode()
+                room_id, names, peers, ids, roles = open_five_player_match(room_stack, prefix)
+                wolf, seer, guard = [roles.index(role) for role in (1, 3, 4)]
+                villagers = [i for i, role in enumerate(roles) if role == 2]
+                target = max(villagers)
+                if target < guard:
+                    continue
+                replacement = min(villagers)
+                request(peers[wolf], 0x31, 10, struct.pack("!I", ids[target]))
+                request(peers[seer], 0x31, 10, struct.pack("!I", ids[wolf]))
+                assert recv_frame(peers[seer]) == (0x32, 0, 0, struct.pack("!IB", ids[wolf], 1))
+                disconnect_together(server, peers[guard], peers[target])
+                survivors = [i for i in range(len(peers)) if i not in (guard, target)]
+                remaining_names = [names[i] for i in survivors]
+                for i in survivors:
+                    assert expect_room_members(peers[i], remaining_names)[0] == room_id
+                request(peers[wolf], 0x31, 11, struct.pack("!I", ids[target]), status=0x04)
+                request(peers[wolf], 0x31, 12, struct.pack("!I", ids[replacement]))
+                for i in survivors:
+                    assert recv_frame(peers[i]) == (0x34, 0, 0, struct.pack("!I", ids[replacement]))
+                    assert recv_frame(peers[i]) == (0x38, 0, 0, b"\x02")
+                    expect_room_members(peers[i], remaining_names)
+                break
+        else:
+            raise AssertionError("Expected the guard before a villager in connection order")
+    print("PASS: NIGHT waits for the wolf to replace a target disconnected in the same poll")
+
+
 def test_play_and_restart():
     with ExitStack() as stack:
         server = launch(stack, "./build/server")
@@ -85,19 +185,47 @@ def test_play_and_restart():
         for peer in peers:
             kind, request_id, status, body = recv_frame(peer)
             assert (kind, request_id, status) == (0x30, 0, 0)
-            assert struct.unpack("!BHQ", body)[:2] == (3, 30)
+            phase, duration, vote_deadline = struct.unpack("!BHQ", body)
+            assert (phase, duration) == (3, 30)
             peer.settimeout(38)
 
+        leaver = next(i for i in range(1, len(peers)) if i != wolf_index)
+        supporter = next(i for i in range(len(peers)) if i not in (wolf_index, leaver))
+        decoy = players[names[supporter]]
         for i, peer in enumerate(peers):
-            target_id = 0 if i == wolf_index else wolf_id
+            target_id = 0
+            if i in (leaver, supporter):
+                target_id = wolf_id
+            elif i == wolf_index:
+                target_id = decoy
             request(peer, 0x35, 12, struct.pack("!I", target_id))
+
+        server.send_signal(signal.SIGSTOP)
+        try:
+            _, status = os.waitpid(server.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status)
+            remaining = vote_deadline - time.monotonic_ns() // 1_000_000
+            assert remaining > 0
+            peers[leaver].sendall(frame(0x06, 13))
+            time.sleep((remaining + 10) / 1000)
+        finally:
+            server.send_signal(signal.SIGCONT)
+
         for peer in peers:
             assert recv_frame(peer) == (0x36, 0, 0, struct.pack("!I", wolf_id))
             assert recv_frame(peer) == (0x38, 0, 0, b"\x01")
             expect_room_members(peer, names)
-        request(host, 0x14, 13)
+        assert recv_frame(peers[leaver]) == (0xFF, 13, 0, b"")
+        remaining_names = names[:leaver] + names[leaver + 1:]
+        remaining_peers = peers[:leaver] + peers[leaver + 1:]
+        for peer in remaining_peers:
+            expect_room_members(peer, remaining_names)
+        request(guest, 0x05, 4, room_body)
+        for peer in remaining_peers + [guest]:
+            expect_room_members(peer, remaining_names + [b"guest"])
+        request(host, 0x14, 14)
         assert recv_frame(host)[:3] == (0x20, 0, 0)
-    print("PASS: START, private events, night, day chat, vote, game over and restart over TCP")
+    print("PASS: complete match and restart; LEAVE processed after the deadline cannot change the vote")
 
 
 def test_idle_night():
@@ -140,6 +268,8 @@ def test_idle_night():
         leaver.sendall(frame(0x02, 4))
         kind, request_id, status, _ = recv_frame(leaver)
         assert (kind, request_id, status) == (0x03, 4, 0)
+        leaver.shutdown(socket.SHUT_WR)
+        assert leaver.recv(1) == b""
 
         host.close()
         for peer in peers[1:]:
@@ -176,6 +306,8 @@ def test_start_after_disconnect(address="127.0.0.1"):
 
 
 if __name__ == "__main__":
+    test_room_update_precedes_game_over_on_multiple_disconnects()
+    test_night_excludes_target_disconnected_in_same_poll()
     test_start_after_disconnect()
     test_play_and_restart()
     test_idle_night()

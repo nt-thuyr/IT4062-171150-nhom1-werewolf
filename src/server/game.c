@@ -992,52 +992,65 @@ enum game_result game_handle_timeout(struct game *game, uint64_t now_ms,
     return GAME_RESULT_WRONG_PHASE;
 }
 
-enum game_result game_handle_player_left(struct game *game,
-                                         uint32_t player_id, uint64_t now_ms,
-                                         struct game_event_batch *events)
+static void remove_living_player(struct game *game, struct game_player *leaver)
+{
+    leaver->alive = false;
+    leaver->night_action_submitted = false;
+    leaver->night_target_id = 0;
+    leaver->vote_submitted = false;
+    leaver->vote_target_id = 0;
+
+    for (size_t i = 0; i < game->player_count; ++i)
+    {
+        struct game_player *remaining = &game->players[i];
+        if (remaining->role == GAME_ROLE_WEREWOLF &&
+            remaining->night_target_id == leaver->id)
+        {
+            remaining->night_action_submitted = false;
+            remaining->night_target_id = 0;
+        }
+        if (remaining->vote_target_id == leaver->id)
+        {
+            remaining->vote_target_id = 0;
+        }
+    }
+}
+
+enum game_result game_handle_players_left(struct game *game,
+                                          const uint32_t *player_ids,
+                                          size_t count, uint64_t now_ms,
+                                          struct game_event_batch *events)
 {
     if (events != NULL)
     {
         events->count = 0;
     }
-    if (game == NULL || events == NULL || !game->initialized)
+    if (game == NULL || events == NULL || player_ids == NULL ||
+        !game->initialized || count == 0 || count > PROTOCOL_MAX_PLAYERS)
     {
         return GAME_RESULT_INTERNAL;
     }
 
-    const struct game_player *player = game_find_player(game, player_id);
-    if (player == NULL || !player->connected)
-    {
-        return GAME_RESULT_UNAUTHORIZED;
-    }
-
     struct game next_game = *game;
     struct game_event_batch next_events = {0};
-    struct game_player *leaver = find_player_mutable(&next_game, player_id);
-    leaver->connected = false;
-    if (leaver->alive)
+    bool living_player_left = false;
+    for (size_t i = 0; i < count; ++i)
     {
-        leaver->alive = false;
-        leaver->night_action_submitted = false;
-        leaver->night_target_id = 0;
-        leaver->vote_submitted = false;
-        leaver->vote_target_id = 0;
-
-        for (size_t i = 0; i < next_game.player_count; ++i)
+        struct game_player *leaver = find_player_mutable(&next_game, player_ids[i]);
+        if (leaver == NULL || !leaver->connected)
         {
-            struct game_player *remaining = &next_game.players[i];
-            if (remaining->role == GAME_ROLE_WEREWOLF &&
-                remaining->night_target_id == player_id)
-            {
-                remaining->night_action_submitted = false;
-                remaining->night_target_id = 0;
-            }
-            if (remaining->vote_target_id == player_id)
-            {
-                remaining->vote_target_id = 0;
-            }
+            return GAME_RESULT_UNAUTHORIZED;
         }
+        leaver->connected = false;
+        if (leaver->alive)
+        {
+            living_player_left = true;
+            remove_living_player(&next_game, leaver);
+        }
+    }
 
+    if (living_player_left)
+    {
         enum game_result result = game_check_winner(&next_game, &next_events);
         if (result != GAME_RESULT_OK)
         {
@@ -1056,4 +1069,11 @@ enum game_result game_handle_player_left(struct game *game,
     *game = next_game;
     *events = next_events;
     return GAME_RESULT_OK;
+}
+
+enum game_result game_handle_player_left(struct game *game,
+                                         uint32_t player_id, uint64_t now_ms,
+                                         struct game_event_batch *events)
+{
+    return game_handle_players_left(game, &player_id, 1, now_ms, events);
 }

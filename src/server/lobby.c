@@ -13,7 +13,7 @@ static void broadcast_room(const struct room *room)
     size_t length = 9;
     for (size_t i = 0; i < room->count; ++i) {
         const struct session *member = room->members[i];
-        // Lần gỡ phiên cuối cùng đang đóng sẽ gửi danh sách đã cập nhật.
+        // Lượt dọn phiên sẽ gửi danh sách thành viên còn kết nối.
         if (member->closing) {
             return;
         }
@@ -30,7 +30,6 @@ static void broadcast_room(const struct room *room)
     }
 }
 
-// Dọn phòng rỗng hoặc thông báo danh sách thành viên còn lại.
 void lobby_remove_session(struct session *session, uint64_t now_ms)
 {
     struct room *room = session->room;
@@ -38,23 +37,32 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
         return;
     }
 
+    uint32_t departing_ids[PROTOCOL_MAX_PLAYERS];
+    size_t departing_count = 0;
+    size_t remaining_count = 0;
+    // Gỡ cả các phiên đã được đánh dấu đóng trước khi phân xử ván.
     for (size_t i = 0; i < room->count; ++i) {
-        if (room->members[i] == session) {
-            --room->count;
-            memmove(room->members + i, room->members + i + 1,
-                    (room->count - i) * sizeof room->members[0]);
-            room->members[room->count] = NULL;
-            session->room = NULL;
-            break;
+        struct session *member = room->members[i];
+        if (member != session && !member->closing) {
+            room->members[remaining_count++] = member;
+            continue;
+        }
+        member->room = NULL;
+        if (room->game.initialized && game_find_player(&room->game, member->id) != NULL) {
+            departing_ids[departing_count++] = member->id;
         }
     }
+    for (size_t i = remaining_count; i < room->count; ++i) {
+        room->members[i] = NULL;
+    }
+    room->count = (uint8_t)remaining_count;
     if (room->count != 0) {
         broadcast_room(room);
     }
 
-    if (room->game.initialized && game_find_player(&room->game, session->id) != NULL) {
+    if (departing_count != 0) {
         struct game_event_batch events = {0};
-        if (game_handle_player_left(&room->game, session->id, now_ms, &events) ==
+        if (game_handle_players_left(&room->game, departing_ids, departing_count, now_ms, &events) ==
             GAME_RESULT_OK && room->count != 0) {
             lobby_send_game_events(room, &events);
         }
@@ -187,6 +195,16 @@ static uint8_t start_game(struct room *room, uint64_t now_ms,
     return game_init(&room->game, &input, events);
 }
 
+static void handle_room_timeout(struct room *room, uint64_t now_ms)
+{
+    if (game_next_deadline_ms(&room->game) <= now_ms) {
+        struct game_event_batch events = {0};
+        if (game_handle_timeout(&room->game, now_ms, &events) == GAME_RESULT_OK) {
+            lobby_send_game_events(room, &events);
+        }
+    }
+}
+
 uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
                              const struct message_header *header,
                              uint64_t now_ms, struct session **target,
@@ -259,10 +277,14 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
     if (session->id == 0) {
         return ERR_UNAUTHENTICATED;
     }
-    if (header->type == MSG_LEAVE_ROOM_REQ) {
-        return session->room == NULL ? ERR_UNAUTHORIZED : ERR_SUCCESS;
-    }
     struct room *room = session->room;
+    if (header->type == MSG_LEAVE_ROOM_REQ) {
+        if (room == NULL) {
+            return ERR_UNAUTHORIZED;
+        }
+        handle_room_timeout(room, now_ms);
+        return ERR_SUCCESS;
+    }
     if (command.type != GAME_COMMAND_NONE) {
         if (room == NULL) {
             return ERR_UNAUTHORIZED;
@@ -405,13 +427,7 @@ uint64_t lobby_next_game_deadline(const struct lobby *lobby)
 void lobby_handle_game_timeouts(struct lobby *lobby, uint64_t now_ms)
 {
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
-        struct room *room = &lobby->rooms[i];
-        if (game_next_deadline_ms(&room->game) <= now_ms) {
-            struct game_event_batch events = {0};
-            if (game_handle_timeout(&room->game, now_ms, &events) == GAME_RESULT_OK) {
-                lobby_send_game_events(room, &events);
-            }
-        }
+        handle_room_timeout(&lobby->rooms[i], now_ms);
     }
 }
 
