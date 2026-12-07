@@ -90,7 +90,7 @@ CLIENT-03 và CLIENT-06 đã có các lệnh xem, tạo, vào phòng và bộ ki
 | [x] **SERVER-07 · Khởi tạo ván và chia vai** | Tạo trạng thái chơi từ danh sách của phòng, chia vai, tạo thông báo riêng và mở pha đầu tiên. | Ván 5 người có đủ trạng thái, kể cả Chủ phòng. Mỗi thông báo vai có đúng người nhận. |
 | [x] **SERVER-08 · Nhận và phân xử hành động đêm** | Kiểm tra pha, vai, trạng thái sống và mục tiêu. Ghi hành động hợp lệ, xử lý các hiệu ứng theo ver2 và phát kết quả. | Ca có hành động hợp lệ và ca hết giờ không ai hành động đều đi tiếp đúng pha. Thông tin riêng chỉ đến đúng vai. |
 | [x] **SERVER-10 · Xét thắng và kết thúc ván** | Xét kết quả sau các sự kiện có thể đổi số người chơi còn sống. Trả kết quả cuối ván và tín hiệu để Người 1 đưa phòng về trạng thái chờ. | Ván kết thúc đúng phe thắng theo ver2. Phòng có thể khởi tạo ván mới với trạng thái game mới. |
-| [ ] **SERVER-11 · Người rời giữa ván** | Xử lý người chơi rời ở từng pha, kể cả Chủ phòng. Cập nhật hành động hoặc phiếu liên quan, xét thắng và trả các sự kiện cần gửi. | Ca người rời giữa đêm hoặc lúc bỏ phiếu không làm kẹt ván. Nếu ván tiếp tục, giữ hạn pha hiện tại theo ver2. Người 1 xử lý quyền Chủ phòng ở lớp phòng. |
+| [x] **SERVER-11 · Người rời giữa ván** | Xử lý người chơi rời ở từng pha, kể cả Chủ phòng. Cập nhật hành động hoặc phiếu liên quan, xét thắng và trả các sự kiện cần gửi. | Ca người rời giữa đêm hoặc lúc bỏ phiếu không làm kẹt ván. Nếu ván tiếp tục, giữ hạn pha hiện tại theo ver2. Người 1 xử lý quyền Chủ phòng ở lớp phòng. |
 
 ### Người 3 · NTT · Client và luồng ban ngày trên server
 

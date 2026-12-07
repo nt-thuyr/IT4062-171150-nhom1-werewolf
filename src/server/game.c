@@ -1022,12 +1022,58 @@ enum game_result game_handle_player_left(struct game *game,
                                          uint32_t player_id, uint64_t now_ms,
                                          struct game_event_batch *events)
 {
-    (void)game;
-    (void)player_id;
     (void)now_ms;
     if (events != NULL)
     {
         events->count = 0;
     }
-    return GAME_RESULT_INTERNAL;
+    if (game == NULL || events == NULL || !game->initialized)
+    {
+        return GAME_RESULT_INTERNAL;
+    }
+
+    const struct game_player *player = game_find_player(game, player_id);
+    if (player == NULL || !player->connected)
+    {
+        return GAME_RESULT_UNAUTHORIZED;
+    }
+
+    struct game next_game = *game;
+    struct game_event_batch next_events = {0};
+    struct game_player *leaver = find_player_mutable(&next_game, player_id);
+    leaver->connected = false;
+    leaver->alive = false;
+    leaver->night_action_submitted = false;
+    leaver->night_target_id = 0;
+    leaver->vote_submitted = false;
+    leaver->vote_target_id = 0;
+    leaver->last_guarded_id = 0;
+
+    for (size_t i = 0; i < next_game.player_count; ++i)
+    {
+        struct game_player *remaining = &next_game.players[i];
+        if (remaining->night_target_id == player_id)
+        {
+            remaining->night_action_submitted = false;
+            remaining->night_target_id = 0;
+        }
+        if (remaining->vote_target_id == player_id)
+        {
+            remaining->vote_submitted = false;
+            remaining->vote_target_id = 0;
+        }
+        if (remaining->last_guarded_id == player_id)
+        {
+            remaining->last_guarded_id = 0;
+        }
+    }
+
+    enum game_result result = game_check_winner(&next_game, &next_events);
+    if (result != GAME_RESULT_OK)
+    {
+        return result;
+    }
+    *game = next_game;
+    *events = next_events;
+    return GAME_RESULT_OK;
 }

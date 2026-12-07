@@ -59,7 +59,7 @@ Lõi game hiện tại chốt sớm khi mọi người chơi còn sống và cò
 
 Khi có phe thắng, server gửi `GAME_OVER` rồi đưa phòng còn thành viên về trạng thái chờ và gửi `ROOM_UPDATE`. Chủ phòng hiện tại có thể bắt đầu ván mới khi đủ điều kiện. Server hiện phát `winner = 1` khi Dân thắng và `winner = 2` khi Sói thắng.
 
-Khi nhận LEAVE hợp lệ, server xếp phản hồi cho người rời trước. LEAVE và mất kết nối đều gỡ phiên khỏi danh sách thành viên. Nếu người rời là Chủ phòng, quyền chuyển cho người vào sớm nhất còn lại và `ROOM_UPDATE` chứa `host_id` mới. Phòng được xóa khi hết thành viên. Trong ván, server đã gọi `game_handle_player_left()`. Việc cập nhật trạng thái người rời, bỏ hành động hoặc phiếu liên quan và xét lại điều kiện thắng đang chờ `SERVER-11`.
+Khi nhận LEAVE hợp lệ, server xếp phản hồi cho người rời trước. LEAVE và mất kết nối đều gỡ phiên khỏi danh sách thành viên. Nếu người rời là Chủ phòng, quyền chuyển cho người vào sớm nhất còn lại và `ROOM_UPDATE` chứa `host_id` mới. Phòng được xóa khi hết thành viên. Trong ván, `game_handle_player_left()` đánh dấu người rời đã chết và mất kết nối, hủy hành động đêm/phiếu nhắm vào họ để người còn lại có thể chọn lại, rồi xét thắng. Nếu ván tiếp tục, hạn pha hiện tại không đổi; khi có phe thắng, server gửi `GAME_OVER` cho thành viên còn lại và đưa phòng về chờ.
 
 ## Lỗi và mã dùng chung
 

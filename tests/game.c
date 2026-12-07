@@ -356,7 +356,7 @@ static bool test_repeatable_seed_and_independent_games(void)
     return true;
 }
 
-static bool test_helpers_and_unimplemented_handlers(void)
+static bool test_helpers_and_invalid_handlers(void)
 {
     struct game empty = {0};
     CHECK(game_next_deadline_ms(NULL) == UINT64_MAX);
@@ -382,7 +382,7 @@ static bool test_helpers_and_unimplemented_handlers(void)
     CHECK(memcmp(&empty, &saved, sizeof empty) == 0);
     events.count = 10;
     CHECK(game_handle_player_left(&empty, 1, 0, &events) ==
-          GAME_RESULT_INTERNAL);
+          GAME_RESULT_UNAUTHORIZED);
     CHECK(events.count == 0);
     CHECK(memcmp(&empty, &saved, sizeof empty) == 0);
     return true;
@@ -395,7 +395,7 @@ int main(void)
         !test_reinitialize_clears_old_game() ||
         !test_invalid_inputs_are_atomic() ||
         !test_repeatable_seed_and_independent_games() ||
-        !test_helpers_and_unimplemented_handlers())
+        !test_helpers_and_invalid_handlers())
     {
         return 1;
     }
