@@ -288,19 +288,6 @@ static bool append_phase_event(const struct game *game,
     return true;
 }
 
-static bool all_day_votes_submitted(const struct game *game)
-{
-    for (size_t i = 0; i < game->player_count; ++i)
-    {
-        const struct game_player *player = &game->players[i];
-        if (player->alive && player->connected && !player->vote_submitted)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 static enum game_result settle_day_vote(struct game *game, uint64_t now_ms,
                                         struct game_event_batch *events)
 {
@@ -496,9 +483,7 @@ static enum game_result handle_chat(struct game *game, uint32_t player_id,
 }
 
 static enum game_result handle_day_vote(struct game *game, uint32_t player_id,
-                                        const struct game_command *command,
-                                        uint64_t now_ms,
-                                        struct game_event_batch *events)
+                                        const struct game_command *command)
 {
     if (game->phase != GAME_PHASE_DAY_VOTE)
     {
@@ -522,25 +507,8 @@ static enum game_result handle_day_vote(struct game *game, uint32_t player_id,
         }
     }
 
-    struct game next_game = *game;
-    struct game_event_batch next_events = *events;
-    struct game_player *next_actor =
-        find_player_mutable(&next_game, player_id);
-    next_actor->vote_submitted = true;
-    next_actor->vote_target_id = target_id;
-
-    if (all_day_votes_submitted(&next_game))
-    {
-        enum game_result settle_result =
-            settle_day_vote(&next_game, now_ms, &next_events);
-        if (settle_result != GAME_RESULT_OK)
-        {
-            return settle_result;
-        }
-    }
-
-    *game = next_game;
-    *events = next_events;
+    actor->vote_submitted = true;
+    actor->vote_target_id = target_id;
     return GAME_RESULT_OK;
 }
 
@@ -885,7 +853,7 @@ enum game_result game_handle_command(struct game *game, uint32_t player_id,
         {
             return handle_chat(game, player_id, command, events);
         }
-        return handle_day_vote(game, player_id, command, now_ms, events);
+        return handle_day_vote(game, player_id, command);
     }
     if (command->type != GAME_COMMAND_NIGHT_ACTION)
     {

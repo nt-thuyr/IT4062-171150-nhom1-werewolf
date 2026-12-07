@@ -143,6 +143,10 @@ static bool test_vote_validation_and_winner(void)
     for (size_t i = 0; i < count; ++i)
         CHECK(vote(&game, voters[i]->id, wolf->id, &events) == GAME_RESULT_OK);
     CHECK(vote(&game, wolf->id, voters[0]->id, &events) == GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_DAY_VOTE && events.count == 0);
+    CHECK(game_handle_timeout(&game, game.deadline_ms - 1, &events) == GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_DAY_VOTE && events.count == 0);
+    CHECK(game_handle_timeout(&game, game.deadline_ms, &events) == GAME_RESULT_OK);
     CHECK(game_is_over(&game));
     CHECK(game.winner == GAME_FACTION_VILLAGE);
     CHECK(!wolf->alive);
@@ -183,6 +187,7 @@ static bool test_repeat_vote_dead_voter_and_tie_white(void)
         }
         CHECK(vote(&game, p->id, choice, &events) == GAME_RESULT_OK);
     }
+    CHECK(game_handle_timeout(&game, game.deadline_ms, &events) == GAME_RESULT_OK);
     const struct game_event *result = event_of(&events, GAME_EVENT_DAY_RESULT);
     CHECK(result && result->data.day_result.executed_player_id == 0);
     CHECK(game.phase == GAME_PHASE_NIGHT);
@@ -194,6 +199,7 @@ static bool test_repeat_vote_dead_voter_and_tie_white(void)
     memset(&events, 0, sizeof events);
     for (size_t i = 0; i < white.player_count; ++i)
         CHECK(vote(&white, white.players[i].id, 0, &events) == GAME_RESULT_OK);
+    CHECK(game_handle_timeout(&white, white.deadline_ms, &events) == GAME_RESULT_OK);
     result = event_of(&events, GAME_EVENT_DAY_RESULT);
     CHECK(result && result->data.day_result.executed_player_id == 0);
     CHECK(white.phase == GAME_PHASE_NIGHT);
