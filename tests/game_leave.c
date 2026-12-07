@@ -56,7 +56,7 @@ static const struct game_event *find_event(const struct game_event_batch *events
     return NULL;
 }
 
-static bool test_night_leave_clears_actions_and_keeps_deadline(void)
+static bool test_night_leave_keeps_seer_and_guard_actions(void)
 {
     struct game game = {0};
     struct game_event_batch events = {0};
@@ -73,16 +73,16 @@ static bool test_night_leave_clears_actions_and_keeps_deadline(void)
     seer->night_target_id = target->id;
     guard->night_action_submitted = true;
     guard->night_target_id = target->id;
-    guard->last_guarded_id = target->id;
+    guard->last_guarded_id = seer->id;
     uint64_t deadline = game.deadline_ms;
 
     CHECK(game_handle_player_left(&game, target->id, 2000, &events) ==
           GAME_RESULT_OK);
     CHECK(!target->connected && !target->alive);
     CHECK(!wolf->night_action_submitted && wolf->night_target_id == 0);
-    CHECK(!seer->night_action_submitted && seer->night_target_id == 0);
-    CHECK(!guard->night_action_submitted && guard->night_target_id == 0);
-    CHECK(guard->last_guarded_id == 0);
+    CHECK(seer->night_action_submitted && seer->night_target_id == target->id);
+    CHECK(guard->night_action_submitted && guard->night_target_id == target->id);
+    CHECK(guard->last_guarded_id == seer->id);
     CHECK(game.phase == GAME_PHASE_NIGHT && game.deadline_ms == deadline);
     CHECK(events.count == 0);
 
@@ -93,12 +93,20 @@ static bool test_night_leave_clears_actions_and_keeps_deadline(void)
     CHECK(game_handle_command(&game, wolf->id, 3000, &action, &events) ==
           GAME_RESULT_OK);
     CHECK(wolf->night_action_submitted);
+    const struct game_command second_action = {
+        .type = GAME_COMMAND_NIGHT_ACTION,
+        .data.night_action.target_player_id = wolf->id
+    };
+    CHECK(game_handle_command(&game, seer->id, 3001, &second_action, &events) ==
+          GAME_RESULT_UNAUTHORIZED);
+    CHECK(game_handle_command(&game, guard->id, 3001, &second_action, &events) ==
+          GAME_RESULT_UNAUTHORIZED);
     CHECK(game_handle_timeout(&game, deadline, &events) == GAME_RESULT_OK);
     CHECK(game.phase != GAME_PHASE_NIGHT || game_is_over(&game));
     return true;
 }
 
-static bool test_vote_leave_allows_revote(void)
+static bool test_vote_for_leaver_is_discarded_without_revote(void)
 {
     struct game game = {0};
     struct game_event_batch events = {0};
@@ -116,7 +124,7 @@ static bool test_vote_leave_allows_revote(void)
 
     CHECK(game_handle_player_left(&game, target->id, 2000, &events) ==
           GAME_RESULT_OK);
-    CHECK(!voter->vote_submitted && voter->vote_target_id == 0);
+    CHECK(voter->vote_submitted && voter->vote_target_id == 0);
     CHECK(other->vote_submitted && other->vote_target_id == 0);
     CHECK(game.phase == GAME_PHASE_DAY_VOTE && game.deadline_ms == deadline);
     CHECK(events.count == 0);
@@ -126,10 +134,90 @@ static bool test_vote_leave_allows_revote(void)
         .data.day_vote.target_player_id = 0
     };
     CHECK(game_handle_command(&game, voter->id, 3000, &vote, &events) ==
-          GAME_RESULT_OK);
+          GAME_RESULT_UNAUTHORIZED);
     CHECK(voter->vote_submitted);
     CHECK(game_handle_timeout(&game, deadline, &events) == GAME_RESULT_OK);
+    const struct game_event *day = find_event(&events, GAME_EVENT_DAY_RESULT);
+    CHECK(day && day->data.day_result.executed_player_id == 0);
     CHECK(game.phase != GAME_PHASE_DAY_VOTE || game_is_over(&game));
+    return true;
+}
+
+static bool test_night_settles_when_last_actor_leaves(void)
+{
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(init_game(&game, 5));
+    struct game_player *wolf = find_role(&game, GAME_ROLE_WEREWOLF, 0);
+    struct game_player *seer = find_role(&game, GAME_ROLE_SEER, 0);
+    struct game_player *guard = find_role(&game, GAME_ROLE_GUARD, 0);
+    struct game_player *target = find_role(&game, GAME_ROLE_VILLAGER, 0);
+    CHECK(wolf && seer && guard && target);
+    wolf->night_action_submitted = true;
+    wolf->night_target_id = target->id;
+    seer->night_action_submitted = true;
+    seer->night_target_id = wolf->id;
+    uint64_t old_deadline = game.deadline_ms;
+
+    CHECK(game_handle_player_left(&game, guard->id, 2000, &events) ==
+          GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_DAY_DISCUSS);
+    CHECK(game.deadline_ms == 2000 +
+          (uint64_t)GAME_DAY_DISCUSS_DURATION_SEC * 1000);
+    CHECK(game.deadline_ms != old_deadline);
+    const struct game_event *night = find_event(&events, GAME_EVENT_NIGHT_RESULT);
+    const struct game_event *phase = find_event(&events, GAME_EVENT_PHASE_CHANGE);
+    CHECK(night && night->data.night_result.killed_player_id == target->id);
+    CHECK(phase && phase->data.phase_change.phase == GAME_PHASE_DAY_DISCUSS);
+    return true;
+}
+
+static bool test_night_settles_with_seer_and_guard_target_gone(void)
+{
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(init_game(&game, 5));
+    struct game_player *wolf = find_role(&game, GAME_ROLE_WEREWOLF, 0);
+    struct game_player *seer = find_role(&game, GAME_ROLE_SEER, 0);
+    struct game_player *guard = find_role(&game, GAME_ROLE_GUARD, 0);
+    struct game_player *leaver = find_role(&game, GAME_ROLE_VILLAGER, 0);
+    struct game_player *victim = find_role(&game, GAME_ROLE_VILLAGER, 1);
+    CHECK(wolf && seer && guard && leaver && victim);
+    wolf->night_action_submitted = true;
+    wolf->night_target_id = victim->id;
+    seer->night_action_submitted = true;
+    seer->night_target_id = leaver->id;
+    guard->night_action_submitted = true;
+    guard->night_target_id = leaver->id;
+
+    CHECK(game_handle_player_left(&game, leaver->id, 2000, &events) ==
+          GAME_RESULT_OK);
+    const struct game_event *night = find_event(&events, GAME_EVENT_NIGHT_RESULT);
+    CHECK(night && night->data.night_result.killed_player_id == victim->id);
+    CHECK(game.phase == GAME_PHASE_DAY_DISCUSS);
+    CHECK(!victim->alive);
+    CHECK(guard->last_guarded_id == leaver->id);
+    return true;
+}
+
+static bool test_dead_player_leave_only_disconnects(void)
+{
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(init_game(&game, 7));
+    struct game_player *dead = find_role(&game, GAME_ROLE_VILLAGER, 0);
+    struct game_player *seer = find_role(&game, GAME_ROLE_SEER, 0);
+    CHECK(dead && seer);
+    dead->alive = false;
+    seer->night_action_submitted = true;
+    seer->night_target_id = dead->id;
+    uint64_t deadline = game.deadline_ms;
+    CHECK(game_handle_player_left(&game, dead->id, 2000, &events) ==
+          GAME_RESULT_OK);
+    CHECK(!dead->connected && !dead->alive);
+    CHECK(seer->night_action_submitted && seer->night_target_id == dead->id);
+    CHECK(game.phase == GAME_PHASE_NIGHT && game.deadline_ms == deadline);
+    CHECK(events.count == 0);
     return true;
 }
 
@@ -206,8 +294,11 @@ static bool test_duplicate_and_unknown_leave(void)
 
 int main(void)
 {
-    if (!test_night_leave_clears_actions_and_keeps_deadline() ||
-        !test_vote_leave_allows_revote() ||
+    if (!test_night_leave_keeps_seer_and_guard_actions() ||
+        !test_vote_for_leaver_is_discarded_without_revote() ||
+        !test_night_settles_when_last_actor_leaves() ||
+        !test_night_settles_with_seer_and_guard_target_gone() ||
+        !test_dead_player_leave_only_disconnects() ||
         !test_leaving_wolf_ends_game() ||
         !test_leaving_villager_can_give_wolves_win() ||
         !test_duplicate_and_unknown_leave())

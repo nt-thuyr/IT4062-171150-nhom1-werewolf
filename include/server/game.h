@@ -254,8 +254,10 @@ enum game_result game_handle_timeout(struct game *game, uint64_t now_ms,
                                      struct game_event_batch *events);
 
 /*
- * Đánh dấu người chơi đã rời và chết, bỏ hành động/phiếu rồi xét thắng.
- * Nếu ván tiếp tục thì giữ hạn pha. Lobby tự xử lý phòng và Chủ phòng.
+ * Người sống rời được coi là chết: bỏ lượt của họ, bỏ mục tiêu Sói và phiếu
+ * nhắm vào họ, rồi xét thắng. Tiên tri/Bảo vệ đã hành động vẫn tính đủ lượt.
+ * Nếu NIGHT đủ lượt sau khi rời thì chốt ngay; nếu chưa đủ, giữ hạn pha.
+ * Người đã chết rời chỉ được đánh dấu mất kết nối. Lobby xử lý phòng/Chủ phòng.
  */
 enum game_result game_handle_player_left(struct game *game,
                                          uint32_t player_id, uint64_t now_ms,
