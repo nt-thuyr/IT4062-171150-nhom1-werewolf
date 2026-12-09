@@ -106,6 +106,7 @@ const char *read_server(int fd, struct client *client);
 bool write_request(int fd, struct client *client);
 
 // display.c
+const char *request_error_message(uint8_t status);
 void show_message(enum tui_log_kind kind, const char *format, ...);
 void set_style(const struct client *client, const char *style);
 void print_rule(const struct client *client, const char *title, const char *color);

@@ -145,27 +145,15 @@ static bool update_room(struct client *client, const uint8_t *body, size_t lengt
 
 static void print_request_error(const struct client *client, uint8_t status)
 {
-    const char *name = "Unknown error";
-    switch (status) {
-    case ERR_UNAUTHENTICATED: name = "ERR_UNAUTHENTICATED"; break;
-    case ERR_UNAUTHORIZED: name = "ERR_UNAUTHORIZED"; break;
-    case ERR_WRONG_PHASE: name = "ERR_WRONG_PHASE"; break;
-    case ERR_INVALID_TARGET: name = "ERR_INVALID_TARGET"; break;
-    case ERR_ROOM_FULL: name = "ERR_ROOM_FULL"; break;
-    case ERR_INVALID_PAYLOAD: name = "ERR_INVALID_PAYLOAD"; break;
-    case ERR_ROOM_NOT_FOUND: name = "ERR_ROOM_NOT_FOUND"; break;
-    case ERR_GAME_RUNNING: name = "ERR_GAME_RUNNING"; break;
-    case ERR_NOT_ENOUGH_PLAYERS: name = "ERR_NOT_ENOUGH_PLAYERS"; break;
-    case ERR_RATE_LIMITED: name = "ERR_RATE_LIMITED"; break;
-    case ERR_INTERNAL: name = "ERR_INTERNAL"; break;
-    }
     if (tui_is_active()) {
-        tui_log(TUI_LOG_ERROR, "%s (0x%02X)", name, (unsigned)status);
+        tui_log(TUI_LOG_ERROR, "%s", request_error_message(status));
         return;
     }
     set_style(client, ANSI_RED);
-    if (client->rich_terminal) fputs("[Error] ", stdout);
-    printf("%s (0x%02X)\n", name, (unsigned)status);
+    if (client->rich_terminal) {
+        fputs("[Error] ", stdout);
+    }
+    puts(request_error_message(status));
     set_style(client, ANSI_RESET);
 }
 

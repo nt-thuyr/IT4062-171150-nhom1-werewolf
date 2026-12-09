@@ -7,6 +7,25 @@
 #include <wchar.h>
 #include <wctype.h>
 
+const char *request_error_message(uint8_t status)
+{
+    switch (status) {
+    case ERR_UNAUTHENTICATED: return "Log in before sending this command.";
+    case ERR_UNAUTHORIZED: return "You cannot use this command in your current room or role.";
+    case ERR_WRONG_PHASE: return "This command is unavailable during the current game phase.";
+    case ERR_INVALID_TARGET: return "The selected player is unavailable or cannot be targeted.";
+    case ERR_ROOM_FULL: return "This room is full.";
+    case ERR_USERNAME_EXIST: return "This username is already in use.";
+    case ERR_GAME_RUNNING: return "This room already has a game in progress.";
+    case ERR_INVALID_PAYLOAD: return "The server received an invalid request.";
+    case ERR_ROOM_NOT_FOUND: return "This room no longer exists or the room ID is incorrect.";
+    case ERR_NOT_ENOUGH_PLAYERS: return "At least 5 players are needed to start the game.";
+    case ERR_RATE_LIMITED: return "You are sending requests too quickly. Try again shortly.";
+    case ERR_INTERNAL: return "The server could not complete the request. Try again.";
+    default: return "The server returned an unexpected error.";
+    }
+}
+
 void show_message(enum tui_log_kind kind, const char *format, ...)
 {
     va_list arguments;

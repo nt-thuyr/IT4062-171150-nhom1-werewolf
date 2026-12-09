@@ -66,7 +66,7 @@ def test_demo():
         command(bob, "list")
         assert b"room_id=1 LangSoi (1/5)" in wait_output(bob, b"> ")
         command(bob, "join 9999")
-        assert b"ERR_ROOM_NOT_FOUND (0x09)" in wait_output(bob, b"> ")
+        assert b"This room no longer exists or the room ID is incorrect." in wait_output(bob, b"> ")
         with selectors.DefaultSelector() as selector:
             selector.register(alice.stdout, selectors.EVENT_READ)
             assert not selector.select(0.15), "Failed JOIN updated Alice's room"
@@ -79,7 +79,7 @@ def test_demo():
             assert b"  1 alice\n  2 bob\n" in output
         assert bob_update.index(b"Room joined") < bob_update.index(b"Room update:")
         command(bob, "list")
-        assert b"ERR_UNAUTHORIZED (0x02)" in wait_output(bob, b"> ")
+        assert b"You cannot use this command in your current room or role." in wait_output(bob, b"> ")
         print("PASS: Alice/Bob login, create, list, missing room, join and unsolicited update")
         print(alice_update.decode().strip())
         print(bob_update.decode().strip())

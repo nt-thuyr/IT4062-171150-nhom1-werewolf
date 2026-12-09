@@ -1,6 +1,5 @@
 #include "net_config.h"
-#include "client/lobby.h"
-#include "protocol.h"
+#include "client_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -55,8 +54,8 @@ static int login(int fd, const char *username, size_t length)
         return EXIT_FAILURE;
     }
     if (response.status != ERR_SUCCESS) {
-        fprintf(stderr, "Login rejected (status 0x%02X)\n",
-                (unsigned)response.status);
+        fprintf(stderr, "Login rejected: %s\n",
+                request_error_message(response.status));
         return EXIT_FAILURE;
     }
     printf("Logged in as %s\n", username);
