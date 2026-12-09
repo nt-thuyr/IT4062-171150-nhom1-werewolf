@@ -224,11 +224,34 @@ static bool test_timeout_closes_voting_and_discussion(void)
     return true;
 }
 
+static bool test_custom_phase_times(void)
+{
+    const uint32_t ids[] = {1, 2, 3, 4, 5, 6, 7};
+    const struct game_start_input input = {
+        .player_ids = ids, .player_count = 7,
+        .now_ms = 100, .random_seed = 12, .times = {6, 25, 9}
+    };
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(game_init(&game, &input, &events) == GAME_RESULT_OK);
+    CHECK(events.events[events.count - 1].data.phase_change.duration_sec == 6);
+    CHECK(game.deadline_ms == 6100);
+
+    CHECK(game_handle_timeout(&game, 6100, &events) == GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_DAY_DISCUSS && game.deadline_ms == 31100);
+    CHECK(events.events[events.count - 1].data.phase_change.duration_sec == 25);
+    CHECK(game_handle_timeout(&game, 31100, &events) == GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_DAY_VOTE && game.deadline_ms == 40100);
+    CHECK(events.events[events.count - 1].data.phase_change.duration_sec == 9);
+    return true;
+}
+
 int main(void)
 {
     if (!test_day_and_wolf_chat_rules() || !test_vote_validation_and_winner() ||
         !test_repeat_vote_dead_voter_and_tie_white() ||
-        !test_timeout_closes_voting_and_discussion()) return 1;
+        !test_timeout_closes_voting_and_discussion() ||
+        !test_custom_phase_times()) return 1;
     puts("PASS: game day chat and voting tests");
     return 0;
 }

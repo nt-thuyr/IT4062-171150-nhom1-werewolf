@@ -93,6 +93,23 @@ static bool update_room(struct client *client, const uint8_t *body, size_t lengt
             has_host = true;
         }
     }
+    room.night_sec = PROTOCOL_DEFAULT_NIGHT_SEC;
+    room.discuss_sec = PROTOCOL_DEFAULT_DISCUSS_SEC;
+    room.vote_sec = PROTOCOL_DEFAULT_VOTE_SEC;
+    if (length - offset == 6) {
+        room.night_sec = protocol_get_u16(body + offset);
+        room.discuss_sec = protocol_get_u16(body + offset + 2);
+        room.vote_sec = protocol_get_u16(body + offset + 4);
+        if (room.night_sec < PROTOCOL_MIN_PHASE_SEC ||
+            room.night_sec > PROTOCOL_MAX_PHASE_SEC ||
+            room.discuss_sec < PROTOCOL_MIN_PHASE_SEC ||
+            room.discuss_sec > PROTOCOL_MAX_PHASE_SEC ||
+            room.vote_sec < PROTOCOL_MIN_PHASE_SEC ||
+            room.vote_sec > PROTOCOL_MAX_PHASE_SEC) {
+            return false;
+        }
+        offset += 6;
+    }
     if (offset != length || room.id == 0 || !has_host || room.self_id == 0) {
         return false;
     }

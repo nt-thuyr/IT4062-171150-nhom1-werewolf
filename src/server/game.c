@@ -140,7 +140,7 @@ static bool append_first_phase_event(const struct game *game,
         event->recipient_ids[i] = game->players[i].id;
     }
     event->data.phase_change.phase = GAME_PHASE_NIGHT;
-    event->data.phase_change.duration_sec = GAME_NIGHT_DURATION_SEC;
+    event->data.phase_change.duration_sec = game->times.night_sec;
     event->data.phase_change.deadline_ms = game->deadline_ms;
     return true;
 }
@@ -268,7 +268,7 @@ static bool append_day_discuss_event(const struct game *game,
     }
     add_connected_recipients(game, event);
     event->data.phase_change.phase = GAME_PHASE_DAY_DISCUSS;
-    event->data.phase_change.duration_sec = GAME_DAY_DISCUSS_DURATION_SEC;
+    event->data.phase_change.duration_sec = game->times.discuss_sec;
     event->data.phase_change.deadline_ms = game->deadline_ms;
     return true;
 }
@@ -359,7 +359,7 @@ static enum game_result settle_day_vote(struct game *game, uint64_t now_ms,
     if (!game_is_over(&next_game))
     {
         const uint64_t duration_ms =
-            (uint64_t)GAME_NIGHT_DURATION_SEC * UINT64_C(1000);
+            (uint64_t)next_game.times.night_sec * UINT64_C(1000);
         if (now_ms > UINT64_MAX - duration_ms ||
             next_game.round_number == UINT32_MAX)
         {
@@ -385,7 +385,7 @@ static enum game_result open_day_vote(struct game *game, uint64_t now_ms,
                                       struct game_event_batch *events)
 {
     const uint64_t duration_ms =
-        (uint64_t)GAME_DAY_VOTE_DURATION_SEC * UINT64_C(1000);
+        (uint64_t)game->times.vote_sec * UINT64_C(1000);
     if (now_ms > UINT64_MAX - duration_ms)
     {
         return GAME_RESULT_INTERNAL;
@@ -405,7 +405,7 @@ static enum game_result open_day_vote(struct game *game, uint64_t now_ms,
     }
     add_connected_recipients(&next_game, event);
     event->data.phase_change.phase = GAME_PHASE_DAY_VOTE;
-    event->data.phase_change.duration_sec = GAME_DAY_VOTE_DURATION_SEC;
+    event->data.phase_change.duration_sec = next_game.times.vote_sec;
     event->data.phase_change.deadline_ms = next_game.deadline_ms;
 
     *game = next_game;
@@ -680,17 +680,15 @@ static enum game_result settle_night(struct game *game, uint64_t now_ms,
     }
     if (!game_is_over(&next_game))
     {
-        if (now_ms > UINT64_MAX -
-                         (uint64_t)GAME_DAY_DISCUSS_DURATION_SEC *
-                             UINT64_C(1000))
+        const uint64_t duration_ms =
+            (uint64_t)next_game.times.discuss_sec * UINT64_C(1000);
+        if (now_ms > UINT64_MAX - duration_ms)
         {
             return GAME_RESULT_INTERNAL;
         }
         next_game.phase = GAME_PHASE_DAY_DISCUSS;
         next_game.phase_started_ms = now_ms;
-        next_game.deadline_ms =
-            now_ms +
-            (uint64_t)GAME_DAY_DISCUSS_DURATION_SEC * UINT64_C(1000);
+        next_game.deadline_ms = now_ms + duration_ms;
         if (!append_day_discuss_event(&next_game, &next_events))
         {
             return GAME_RESULT_INTERNAL;
@@ -762,8 +760,20 @@ enum game_result game_init(struct game *game,
         return GAME_RESULT_INVALID_PAYLOAD;
     }
 
-    const uint64_t night_duration_ms =
-        (uint64_t)GAME_NIGHT_DURATION_SEC * UINT64_C(1000);
+    struct phase_times times = input->times;
+    if (times.night_sec == 0) times.night_sec = GAME_NIGHT_DURATION_SEC;
+    if (times.discuss_sec == 0) times.discuss_sec = GAME_DAY_DISCUSS_DURATION_SEC;
+    if (times.vote_sec == 0) times.vote_sec = GAME_DAY_VOTE_DURATION_SEC;
+    if (times.night_sec < PROTOCOL_MIN_PHASE_SEC ||
+        times.night_sec > PROTOCOL_MAX_PHASE_SEC ||
+        times.discuss_sec < PROTOCOL_MIN_PHASE_SEC ||
+        times.discuss_sec > PROTOCOL_MAX_PHASE_SEC ||
+        times.vote_sec < PROTOCOL_MIN_PHASE_SEC ||
+        times.vote_sec > PROTOCOL_MAX_PHASE_SEC)
+    {
+        return GAME_RESULT_INVALID_PAYLOAD;
+    }
+    const uint64_t night_duration_ms = (uint64_t)times.night_sec * UINT64_C(1000);
     if (input->now_ms > UINT64_MAX - night_duration_ms)
     {
         return GAME_RESULT_INVALID_PAYLOAD;
@@ -772,6 +782,7 @@ enum game_result game_init(struct game *game,
     /* Dựng vào biến tạm để lỗi không làm ván hiện tại bị dở dang. */
     struct game next_game = {0};
     struct game_event_batch next_events = {0};
+    next_game.times = times;
     next_game.initialized = true;
     next_game.phase = GAME_PHASE_NIGHT;
     next_game.winner = GAME_FACTION_NONE;

@@ -10,6 +10,7 @@ struct room {
     uint8_t capacity;
     uint8_t count;
     struct session *members[PROTOCOL_MAX_PLAYERS];
+    struct phase_times times;
     struct game game;
 };
 

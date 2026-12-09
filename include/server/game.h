@@ -21,9 +21,9 @@
 // Thời lượng và giới hạn dữ liệu của game
 enum
 {
-    GAME_NIGHT_DURATION_SEC = 30,
-    GAME_DAY_DISCUSS_DURATION_SEC = 90,
-    GAME_DAY_VOTE_DURATION_SEC = 30,
+    GAME_NIGHT_DURATION_SEC = PROTOCOL_DEFAULT_NIGHT_SEC,
+    GAME_DAY_DISCUSS_DURATION_SEC = PROTOCOL_DEFAULT_DISCUSS_SEC,
+    GAME_DAY_VOTE_DURATION_SEC = PROTOCOL_DEFAULT_VOTE_SEC,
     GAME_MAX_CHAT_BYTES = PROTOCOL_MAX_CHAT_BYTES,
     GAME_MAX_SUMMARY_BYTES = PROTOCOL_MAX_SUMMARY_BYTES,
     GAME_MAX_EVENTS = 32
@@ -92,8 +92,16 @@ struct game_player
     uint32_t last_guarded_id;
 };
 
+struct phase_times
+{
+    uint16_t night_sec;
+    uint16_t discuss_sec;
+    uint16_t vote_sec;
+};
+
 struct game
 {
+    struct phase_times times;
     bool initialized;
     enum game_phase phase;
     enum game_faction winner;
@@ -114,6 +122,7 @@ struct game_start_input
 
     /* Seed khác 0 để kiểm thử chia vai lặp lại được */
     uint64_t random_seed;
+    struct phase_times times; /* Các giá trị 0 dùng thời lượng mặc định. */
 };
 
 enum game_command_type

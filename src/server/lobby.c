@@ -17,7 +17,7 @@ static void log_game_error(const struct room *room, const char *operation,
 // Thành viên đầu tiên luôn là Chủ phòng.
 static void broadcast_room(const struct room *room)
 {
-    uint8_t body[9 + PROTOCOL_MAX_PLAYERS * (5 + PROTOCOL_MAX_NAME)];
+    uint8_t body[9 + PROTOCOL_MAX_PLAYERS * (5 + PROTOCOL_MAX_NAME) + 6];
     protocol_put_u32(body, room->id);
     protocol_put_u32(body + 4, room->members[0]->id);
     body[8] = room->count;
@@ -31,6 +31,12 @@ static void broadcast_room(const struct room *room)
         protocol_put_u32(body + length, member->id);
         length += 4;
         length += protocol_put_name(body + length, member->username);
+    }
+    if (room->times.night_sec != 0) {
+        protocol_put_u16(body + length, room->times.night_sec);
+        protocol_put_u16(body + length + 2, room->times.discuss_sec);
+        protocol_put_u16(body + length + 4, room->times.vote_sec);
+        length += 6;
     }
     struct message_header header = {
         .type = MSG_ROOM_UPDATE,
@@ -204,7 +210,8 @@ static uint8_t start_game(struct room *room, uint64_t now_ms,
         .player_ids = player_ids,
         .player_count = count,
         .now_ms = now_ms,
-        .random_seed = seed == 0 ? 1 : seed
+        .random_seed = seed == 0 ? 1 : seed,
+        .times = room->times
     };
     return game_init(&room->game, &input, events);
 }
@@ -269,6 +276,16 @@ static uint8_t handle_host_request(struct lobby *lobby, struct session *session,
             offset != header->length) {
             return ERR_INVALID_PAYLOAD;
         }
+    } else if (header->type == MSG_ROOM_SETTINGS_REQ) {
+        if (header->length != 6) {
+            return ERR_INVALID_PAYLOAD;
+        }
+        for (size_t i = 0; i < 6; i += 2) {
+            uint16_t seconds = protocol_get_u16(body + i);
+            if (seconds < PROTOCOL_MIN_PHASE_SEC || seconds > PROTOCOL_MAX_PHASE_SEC) {
+                return ERR_INVALID_PAYLOAD;
+            }
+        }
     } else if (header->length != (header->type == MSG_KICK_REQ ? 4 : 0)) {
         return ERR_INVALID_PAYLOAD;
     }
@@ -282,6 +299,12 @@ static uint8_t handle_host_request(struct lobby *lobby, struct session *session,
     }
     if (room->game.initialized) {
         return ERR_GAME_RUNNING;
+    }
+    if (header->type == MSG_ROOM_SETTINGS_REQ) {
+        room->times = (struct phase_times){protocol_get_u16(body),
+                                          protocol_get_u16(body + 2),
+                                          protocol_get_u16(body + 4)};
+        return ERR_SUCCESS;
     }
     if (header->type == MSG_START_GAME_REQ) {
         return start_game(room, now_ms, events);
@@ -355,6 +378,7 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
     case MSG_JOIN_ROOM_REQ:
         return handle_room_selection(lobby, session, header);
     case MSG_START_GAME_REQ:
+    case MSG_ROOM_SETTINGS_REQ:
     case MSG_INVITE_REQ:
     case MSG_KICK_REQ:
         return handle_host_request(lobby, session, header, now_ms, target, events);
@@ -493,6 +517,7 @@ void lobby_apply_after_response(struct session *session, uint8_t type,
     switch (type) {
     case MSG_CREATE_ROOM_REQ:
     case MSG_JOIN_ROOM_REQ:
+    case MSG_ROOM_SETTINGS_REQ:
         broadcast_room(session->room);
         break;
     case MSG_LEAVE_ROOM_REQ:

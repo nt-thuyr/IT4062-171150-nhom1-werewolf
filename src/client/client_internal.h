@@ -21,6 +21,9 @@ struct room_view {
     uint32_t host_id;
     uint32_t self_id;
     uint8_t count;
+    uint16_t night_sec;
+    uint16_t discuss_sec;
+    uint16_t vote_sec;
     struct player players[PROTOCOL_MAX_PLAYERS];
 };
 

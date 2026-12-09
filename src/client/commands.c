@@ -15,6 +15,7 @@ void print_commands(const struct client *client)
         tui_log(TUI_LOG_SYSTEM, "Lobby: list | create <name> <5-12> | join <room_id>");
         tui_log(TUI_LOG_SYSTEM, "Room: invite <username> | kick <player_id> | leave | start");
         tui_log(TUI_LOG_SYSTEM, "Game: act <player_id> | chat <text> | vote <player_id|0>");
+        tui_log(TUI_LOG_SYSTEM, "Room settings: settings [<night> <discuss> <vote>]");
         tui_log(TUI_LOG_SYSTEM, "Info: status | help");
         return;
     }
@@ -23,12 +24,14 @@ void print_commands(const struct client *client)
         puts("  Lobby : list | create <name> <5-12> | join <room_id>");
         puts("          invite <username> | kick <player_id> | leave | start");
         puts("  Game  : act <player_id> | chat <text> | vote <player_id|0>");
+        puts("  Room  : settings [<night> <discuss> <vote>]");
         puts("  Info  : status | help");
         return;
     }
     puts("Commands: list | create <name> <5-12> | join <room_id> | "
          "invite <username> | kick <player_id> | leave | start | "
-         "act <player_id> | chat <text> | vote <player_id|0> | status | help");
+         "settings [<night> <discuss> <vote>] | act <player_id> | chat <text> | "
+         "vote <player_id|0> | status | help");
 }
 
 static bool parse_number(const char *text, uint32_t *value)
@@ -97,6 +100,19 @@ static void queue_command(struct client *client)
     }
     if (strcmp(command, "status") == 0 && argument[0] == '\0') {
         print_game_status(client);
+        prompt(client);
+        return;
+    }
+
+    if (strcmp(command, "settings") == 0 && argument[0] == '\0') {
+        if (client->room.id == 0) {
+            show_message(TUI_LOG_ERROR, "Join or create a room first");
+        } else {
+            show_message(TUI_LOG_SYSTEM, "Night %u s | Discussion %u s | Vote %u s",
+                         (unsigned)client->room.night_sec,
+                         (unsigned)client->room.discuss_sec,
+                         (unsigned)client->room.vote_sec);
+        }
         prompt(client);
         return;
     }
@@ -210,6 +226,26 @@ static void queue_command(struct client *client)
         length = 4;
     } else if (strcmp(command, "leave") == 0 && first == NULL) {
         type = MSG_LEAVE_ROOM_REQ;
+    } else if (strcmp(command, "settings") == 0) {
+        char *third = strtok(NULL, " \t\r");
+        uint32_t seconds[3];
+        if (!parse_number(first, &seconds[0]) || !parse_number(second, &seconds[1]) ||
+            !parse_number(third, &seconds[2]) || strtok(NULL, " \t\r") != NULL) {
+            show_message(TUI_LOG_ERROR, "Usage: settings <night> <discuss> <vote>");
+            prompt(client);
+            return;
+        }
+        for (size_t i = 0; i < 3; ++i) {
+            if (seconds[i] < PROTOCOL_MIN_PHASE_SEC || seconds[i] > PROTOCOL_MAX_PHASE_SEC) {
+                show_message(TUI_LOG_ERROR, "Each phase must last %d to %d seconds",
+                             PROTOCOL_MIN_PHASE_SEC, PROTOCOL_MAX_PHASE_SEC);
+                prompt(client);
+                return;
+            }
+            protocol_put_u16(body + 2 * i, (uint16_t)seconds[i]);
+        }
+        type = MSG_ROOM_SETTINGS_REQ;
+        length = 6;
     } else if (strcmp(command, "start") == 0 && first == NULL) {
         if (client->room.id == 0) {
             show_message(TUI_LOG_ERROR, "Join or create a room first");
