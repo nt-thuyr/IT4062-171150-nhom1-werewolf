@@ -44,3 +44,19 @@ kích thước terminal trong lúc chạy.
 Mở terminal thứ ba và chạy `./build/client 127.0.0.1 bob`. Sau khi cả hai đăng nhập, nhập `create LangSoi 5` ở Alice. Ở Bob, nhập `list`, thử `join 9999` nếu ID này chưa tồn tại, rồi nhập `join <ID phòng vừa hiện>`. Để yên terminal Alice khi Bob tham gia. Cả hai client tự hiển thị cùng ID phòng, ID Chủ phòng và danh sách thành viên.
 
 Dùng `Ctrl+D` tại dấu nhắc để đóng client và `Ctrl+C` để dừng server. Để chạy lại kiểm thử tích hợp trên Linux, dừng server đang chạy thử rồi chạy `make` và `python3 tests/lobby.py` từ gốc repository.
+
+## Performance/load test
+
+Chạy trên Linux/WSL, dừng server đang dùng cổng `127.0.0.1:5555`, rồi chạy:
+
+```bash
+make
+python3 tests/performance.py --clients 60 --requests 100
+```
+
+Script tự khởi động và dừng server; chỉ dùng Python standard library để đăng nhập
+và gửi PING/PONG. `--clients` mặc định 50 (1–64), `--requests` mặc định 100 PING/client.
+`connected` đếm client đăng nhập thành công. Throughput tính trên tổng thời gian
+kết nối, đăng nhập và PING; latency chỉ đo từng PING round trip. P95 dùng nearest rank.
+Số đo phụ thuộc máy, không quyết định pass/fail; lỗi giao thức/kết nối/timeout hoặc
+server chết làm script thoát khác 0. `Ctrl+C` cũng dừng server do script tạo.
