@@ -6,7 +6,11 @@
 - Request có `request_id != 0` và `status = 0`. Response giữ nguyên `request_id`. Thông báo đẩy có `request_id = 0` và `status = 0`.
 - `Name` gồm `len:u8` và 1–32 byte tên, không chứa NUL.
 
+Khi client đóng chiều gửi TCP, server xử lý các khung đã nhận đủ và bỏ qua khung cuối nếu còn thiếu dữ liệu. Khi phát hiện EOF, server cho người chơi rời phòng ngay và gửi nốt dữ liệu đang chờ trước khi đóng socket. Phiên vẫn có giới hạn chờ 15 giây kể từ khung hoàn chỉnh gần nhất.
+
 ## Phiên và phòng chờ
+
+Server nhận tối đa 64 phiên đồng thời. Mỗi phiên có bộ đệm gửi 8208 byte, đủ cho hai khung lớn nhất. Server vẫn đọc khi đang chờ gửi nếu bộ đệm còn chỗ cho một khung tối đa. Nếu không thể xếp thêm thông báo, server đóng phiên đó.
 
 | Type | Hướng | Body |
 |---|---|---|
@@ -16,12 +20,13 @@
 | `0x04 MSG_CREATE_ROOM_REQ` | C→S | `room_name:Name`, `max_players:u8` (5–12) |
 | `0x05 MSG_JOIN_ROOM_REQ` | C→S | `room_id:u32` |
 | `0x06 MSG_LEAVE_ROOM_REQ` | C→S | Rỗng |
-| `0x07 MSG_ROOM_UPDATE` | S→phòng | `room_id:u32`, `host_id:u32`, `count:u8`, `players:PlayerEntry[count]` |
+| `0x07 MSG_ROOM_UPDATE` | S→phòng | `room_id:u32`, `host_id:u32`, `count:u8`, `players:PlayerEntry[count]`, thêm 6 byte như `MSG_ROOM_SETTINGS_REQ` nếu đã đặt thời lượng |
 | `0x10 MSG_INVITE_REQ` | C→S | `target_user:Name` |
 | `0x11 MSG_INVITE_NOTIF` | S→C | `room_id:u32`, `host_name:Name` |
 | `0x12 MSG_KICK_REQ` | C→S | `target_user_id:u32` |
 | `0x13 MSG_KICK_NOTIF` | S→C | `reason:u8` (1 = chủ phòng loại) |
 | `0x14 MSG_START_GAME_REQ` | C→S | Rỗng |
+| `0x15 MSG_ROOM_SETTINGS_REQ` | C→S | `night_sec:u16`, `discuss_sec:u16`, `vote_sec:u16` |
 | `0x16 MSG_DEBUG_SKIP_REQ` | C→S | Rỗng; lệnh client `skip` |
 
 Server chỉ bật debug khi chạy `./build/server [bind-ipv4] --debug`.
@@ -70,7 +75,9 @@ Client chỉ lưu snapshot hợp lệ khi biết mình đã chết; ván mới x
 
 Khi một người rời ván, `ROOM_UPDATE` đi trước các sự kiện ván phát sinh.
 
-Nếu pha đã hết hạn khi server xử lý `LEAVE_ROOM_REQ`, server chốt pha trước. Sau đó server phản hồi yêu cầu rời và cập nhật danh sách phòng.
+Mỗi phiên được gửi tối đa 5 tin chat thành công trong 1000 ms liên tiếp. Tin vượt giới hạn nhận `ERR_RATE_LIMITED` (0x0B) và không được phát cho người khác.
+
+Nếu pha đã hết hạn khi server xử lý `LEAVE_ROOM_REQ` hoặc phát hiện mất kết nối, server chốt pha trước. Nếu hạn của phiên hoặc khung dở đến trước hạn pha, server gỡ phiên trước khi chốt pha. Khi hai hạn trùng nhau, server ưu tiên chốt pha.
 
 Khi nhiều phiên trong cùng phòng đã được đánh dấu đóng, server gỡ cả nhóm và gửi `ROOM_UPDATE` với danh sách thành viên và Chủ phòng còn lại. Lõi game cập nhật tất cả người rời trước khi xét thắng hoặc kiểm tra đủ lượt đêm. Nếu ván kết thúc do lượt dọn này, các thành viên còn lại nhận `ROOM_UPDATE`, `GAME_OVER`, rồi `ROOM_UPDATE` khi phòng về chờ.
 

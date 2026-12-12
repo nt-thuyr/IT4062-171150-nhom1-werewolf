@@ -59,7 +59,6 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Chuyển socket lắng nghe cho vòng lặp quản lý phiên.
     int result = serve_sessions(listener, bind_ip, debug_enabled);
     close(listener);
     return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

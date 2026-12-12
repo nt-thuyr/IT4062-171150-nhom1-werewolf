@@ -29,7 +29,7 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
                              const struct message_header *header,
                              uint64_t now_ms, struct session **target,
                              struct game_event_batch *events);
-// Gọi sau khi đã xếp phản hồi thành công để giữ thứ tự thông báo trên TCP.
+// Xếp phản hồi vào bộ đệm trước khi gọi hàm này để client nhận kết quả lệnh trước thông báo.
 void lobby_apply_after_response(struct session *session, uint8_t type,
                                 uint64_t now_ms, struct session *target);
 void lobby_apply_game_result(struct room *room,

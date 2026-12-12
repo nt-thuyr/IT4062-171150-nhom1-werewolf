@@ -1,5 +1,6 @@
 #include "net_config.h"
 #include "client_internal.h"
+#include "client/lobby.h"
 
 #include <arpa/inet.h>
 #include <errno.h>

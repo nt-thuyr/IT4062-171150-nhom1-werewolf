@@ -14,8 +14,8 @@ static void log_game_error(const struct room *room, const char *operation,
     server_log_error(message);
 }
 
-// Thành viên đầu tiên luôn là Chủ phòng.
-static void broadcast_room(const struct room *room)
+// Thành viên đầu tiên trong danh sách luôn là chủ phòng.
+static void broadcast_room_update(const struct room *room)
 {
     uint8_t body[9 + PROTOCOL_MAX_PLAYERS * (5 + PROTOCOL_MAX_NAME) + 6];
     protocol_put_u32(body, room->id);
@@ -24,7 +24,7 @@ static void broadcast_room(const struct room *room)
     size_t length = 9;
     for (size_t i = 0; i < room->count; ++i) {
         const struct session *member = room->members[i];
-        // Lượt dọn phiên sẽ gửi danh sách thành viên còn kết nối.
+        // Nếu có người sắp rời, đợi cập nhật xong danh sách rồi mới báo cho cả phòng.
         if (member->closing) {
             return;
         }
@@ -57,10 +57,12 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
     uint32_t departing_ids[PROTOCOL_MAX_PLAYERS];
     size_t departing_count = 0;
     size_t remaining_count = 0;
-    // Gỡ cả các phiên đã được đánh dấu đóng trước khi phân xử ván.
+    // Khi chủ phòng rời đi, người vào sớm nhất trong số còn lại sẽ làm chủ phòng.
     for (size_t i = 0; i < room->count; ++i) {
         struct session *member = room->members[i];
-        if (member != session && !member->closing) {
+        // Lệnh LEAVE có thể đến trước khi server đọc hết dữ liệu của người cùng ngắt kết nối.
+        bool leaving_game = room->game.initialized && member->peer_shutdown;
+        if (member != session && !leaving_game && !member->closing && !member->close_after_reply) {
             room->members[remaining_count++] = member;
             continue;
         }
@@ -74,7 +76,7 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
     }
     room->count = (uint8_t)remaining_count;
     if (room->count != 0) {
-        broadcast_room(room);
+        broadcast_room_update(room);
     }
 
     if (departing_count != 0) {
@@ -95,7 +97,9 @@ void lobby_remove_session(struct session *session, uint64_t now_ms)
 void lobby_list_rooms(const struct lobby *lobby, struct session *session,
                        uint32_t request_id)
 {
-    uint8_t body[2 + MAX_SESSIONS * (7 + PROTOCOL_MAX_NAME)];
+    enum { MAX_LIST_BYTES = 2 + MAX_SESSIONS * (7 + PROTOCOL_MAX_NAME) };
+    _Static_assert(MAX_LIST_BYTES <= (int)PROTOCOL_MAX_BODY, "Room list exceeds one frame");
+    uint8_t body[MAX_LIST_BYTES];
     size_t length = 2;
     uint16_t count = 0;
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
@@ -143,7 +147,10 @@ static uint8_t create_room(struct lobby *lobby, struct session *session,
 static uint8_t join_room(struct lobby *lobby, struct session *session,
                          uint32_t room_id)
 {
-    for (size_t i = 0; room_id != 0 && i < MAX_SESSIONS; ++i) {
+    if (room_id == 0) {
+        return ERR_ROOM_NOT_FOUND;
+    }
+    for (size_t i = 0; i < MAX_SESSIONS; ++i) {
         struct room *room = &lobby->rooms[i];
         if (room->id != room_id) {
             continue;
@@ -176,7 +183,7 @@ static struct session *find_invitee(struct lobby *lobby, const char *name)
 
 static struct session *find_kick_target(const struct room *room, uint32_t id)
 {
-    // Bỏ qua phần tử đầu tiên vì đó là Chủ phòng.
+    // Bỏ qua chủ phòng ở vị trí 0 vì chủ phòng không thể tự loại mình.
     for (size_t i = 1; i < room->count; ++i) {
         struct session *candidate = room->members[i];
         if (candidate->id == id && !candidate->closing &&
@@ -194,7 +201,7 @@ static uint8_t start_game(struct room *room, uint64_t now_ms,
     size_t count = 0;
     for (size_t i = 0; i < room->count; ++i) {
         const struct session *member = room->members[i];
-        if (!member->closing && !member->close_after_reply) {
+        if (!member->peer_shutdown && !member->closing && !member->close_after_reply) {
             player_ids[count++] = member->id;
         }
     }
@@ -245,8 +252,11 @@ static uint8_t handle_room_selection(struct lobby *lobby, struct session *sessio
         if (capacity < PROTOCOL_MIN_PLAYERS || capacity > PROTOCOL_MAX_PLAYERS) {
             return ERR_INVALID_PAYLOAD;
         }
-    } else if (header->length != (header->type == MSG_JOIN_ROOM_REQ ? 4 : 0)) {
-        return ERR_INVALID_PAYLOAD;
+    } else {
+        size_t expected_length = header->type == MSG_JOIN_ROOM_REQ ? 4 : 0;
+        if (header->length != expected_length) {
+            return ERR_INVALID_PAYLOAD;
+        }
     }
 
     if (session->id == 0) {
@@ -286,8 +296,11 @@ static uint8_t handle_host_request(struct lobby *lobby, struct session *session,
                 return ERR_INVALID_PAYLOAD;
             }
         }
-    } else if (header->length != (header->type == MSG_KICK_REQ ? 4 : 0)) {
-        return ERR_INVALID_PAYLOAD;
+    } else {
+        size_t expected_length = header->type == MSG_KICK_REQ ? 4 : 0;
+        if (header->length != expected_length) {
+            return ERR_INVALID_PAYLOAD;
+        }
     }
 
     if (session->id == 0) {
@@ -315,6 +328,22 @@ static uint8_t handle_host_request(struct lobby *lobby, struct session *session,
         *target = find_kick_target(room, protocol_get_u32(body));
     }
     return *target == NULL ? ERR_INVALID_TARGET : ERR_SUCCESS;
+}
+
+static bool chat_limit_reached(const struct session *session, uint64_t now_ms)
+{
+    return session->chat_count == MAX_CHAT_PER_SECOND &&
+           now_ms - session->chat_times_ms[0] < 1000;
+}
+
+static void record_chat_message(struct session *session, uint64_t now_ms)
+{
+    if (session->chat_count == MAX_CHAT_PER_SECOND) {
+        memmove(session->chat_times_ms, session->chat_times_ms + 1,
+                (MAX_CHAT_PER_SECOND - 1) * sizeof session->chat_times_ms[0]);
+        --session->chat_count;
+    }
+    session->chat_times_ms[session->chat_count++] = now_ms;
 }
 
 static uint8_t handle_game_request(struct session *session,
@@ -363,7 +392,16 @@ static uint8_t handle_game_request(struct session *session,
     if (!room->game.initialized) {
         return ERR_WRONG_PHASE;
     }
-    return game_handle_command(&room->game, session->id, now_ms, &command, events);
+    bool is_chat = command.type == GAME_COMMAND_CHAT;
+    if (is_chat && chat_limit_reached(session, now_ms)) {
+        return ERR_RATE_LIMITED;
+    }
+
+    uint8_t status = game_handle_command(&room->game, session->id, now_ms, &command, events);
+    if (is_chat && status == ERR_SUCCESS) {
+        record_chat_message(session, now_ms);
+    }
+    return status;
 }
 
 uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
@@ -371,7 +409,7 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
                              uint64_t now_ms, struct session **target,
                              struct game_event_batch *events)
 {
-    // Kiểm tra payload trước đăng nhập để giữ thứ tự ưu tiên mã lỗi.
+    // Nếu người chơi chưa đăng nhập nhưng gửi sai định dạng, báo lỗi định dạng trước.
     switch (header->type) {
     case MSG_DEBUG_SKIP_REQ:
         if (header->length != 0) return ERR_INVALID_PAYLOAD;
@@ -402,7 +440,7 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
         if (session->room == NULL) {
             return ERR_UNAUTHORIZED;
         }
-        // Chốt pha đã hết hạn trước để lệnh rời không làm đổi kết quả pha đó.
+        // Nếu đã hết giờ, phải chốt kết quả trước khi cho người chơi rời phòng.
         handle_room_timeout(session->room, now_ms);
         return ERR_SUCCESS;
     default:
@@ -522,9 +560,9 @@ void lobby_apply_game_result(struct room *room,
         send_game_event(room, &events->events[i]);
     }
     if (game_is_over(&room->game)) {
-        // Báo kết quả ván trước để client hiển thị kết quả rồi mới cập nhật phòng chờ.
+        // Client cần nhận kết quả ván đấu trước khi quay về phòng chờ.
         room->game = (struct game){0};
-        broadcast_room(room);
+        broadcast_room_update(room);
     }
 }
 
@@ -554,7 +592,7 @@ void lobby_apply_after_response(struct session *session, uint8_t type,
     case MSG_CREATE_ROOM_REQ:
     case MSG_JOIN_ROOM_REQ:
     case MSG_ROOM_SETTINGS_REQ:
-        broadcast_room(session->room);
+        broadcast_room_update(session->room);
         break;
     case MSG_LEAVE_ROOM_REQ:
         lobby_remove_session(session, now_ms);

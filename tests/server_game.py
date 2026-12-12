@@ -22,7 +22,7 @@ def expect_reveal(peer, ids, roles, connected):
 
 
 def maintain_connections(peers, phase_deadline):
-    # Để lại vài giây cuối pha cho thông báo tự chuyển pha.
+    # Ngừng PING trước khi chuyển pha để tránh nhận thông báo pha thay cho PONG.
     while phase_deadline - time.monotonic_ns() // 1_000_000 > 8000:
         time.sleep(5)
         for peer in peers:
@@ -53,15 +53,42 @@ def open_five_player_match(stack, prefix):
     return room_id, names, peers, [players[name] for name in names], roles
 
 
-def disconnect_together(server, *peers):
+def disconnect_together(server, *peers, last_frames=()):
     server.send_signal(signal.SIGSTOP)
     try:
         _, status = os.waitpid(server.pid, os.WUNTRACED)
         assert os.WIFSTOPPED(status)
+        for peer, data in zip(peers, last_frames):
+            peer.sendall(data)
         for peer in peers:
             peer.shutdown(socket.SHUT_WR)
     finally:
         server.send_signal(signal.SIGCONT)
+
+
+def test_winner_on_simultaneous_disconnects():
+    ping = frame(0xF0, 4, struct.pack("!QQ", 123, 0))
+    for tails in ((), (ping[:1],), (ping,), (ping, frame(0x06, 5))):
+        with ExitStack() as stack:
+            server = launch(stack, "./build/server")
+            wait_output(server, b"Listening on ")
+            _, names, peers, _, roles = open_five_player_match(stack, b"end")
+            wolf = peers[roles.index(1)]
+            villager, a, b, survivor = [p for p in peers if p != wolf]
+            disconnect_together(server, a, b)
+            remaining = [name for name, p in zip(names, peers) if p not in (a, b)]
+            for peer in (wolf, villager, survivor):
+                expect_room_members(peer, remaining)
+
+            # Còn một Sói và hai người phe Dân. Nếu chỉ gỡ Dân trước, Sói sẽ thắng nhầm.
+            disconnect_together(server, wolf, villager, last_frames=tails)
+            expect_room_members(survivor, [names[peers.index(survivor)]])
+            assert recv_frame(survivor) == (0x38, 0, 0, b"\x01")
+            if tails and tails[0] == ping:
+                kind, request_id, status, body = recv_frame(wolf)
+                assert (kind, request_id, status) == (0xF1, 4, 0)
+                assert body[:8] == struct.pack("!Q", 123)
+    print("PASS: final PING or incomplete header does not change the winner")
 
 
 def test_room_update_precedes_game_over_on_multiple_disconnects():
@@ -219,6 +246,7 @@ def test_play_and_restart():
             request(peer, 0x35, 12, struct.pack("!I", target_id))
 
         maintain_connections(peers + [guest], vote_deadline)
+        # Lệnh rời được gửi trước hạn nhưng server chỉ xử lý sau khi hết giờ bỏ phiếu.
         server.send_signal(signal.SIGSTOP)
         try:
             _, status = os.waitpid(server.pid, os.WUNTRACED)
@@ -300,7 +328,7 @@ def test_idle_night():
     print("PASS: idle night deadline, voluntary leave and lobby host transfer on EOF")
 
 
-def test_start_after_disconnect(address="127.0.0.1"):
+def test_start_after_disconnect(address="127.0.0.1", tail=b""):
     with ExitStack() as stack:
         server = launch(stack, "./build/server", address)
         wait_output(server, b"Listening on ")
@@ -319,18 +347,28 @@ def test_start_after_disconnect(address="127.0.0.1"):
             _, status = os.waitpid(server.pid, os.WUNTRACED)
             assert os.WIFSTOPPED(status)
             host.sendall(frame(0x14, 3))
+            if tail:
+                peers[-1].sendall(tail)
             peers[-1].shutdown(socket.SHUT_WR)
         finally:
             server.send_signal(signal.SIGCONT)
 
         expect_room_members(host, names[:-1])
         assert recv_frame(host) == (0xFF, 3, 0x0A, b"")
-    print("PASS: START excludes a member whose EOF is ready in the same poll cycle")
+        if tail == frame(0xF0, 4, struct.pack("!QQ", 123, 0)):
+            kind, request_id, status, body = recv_frame(peers[-1])
+            assert (kind, request_id, status) == (0xF1, 4, 0)
+            assert body[:8] == struct.pack("!Q", 123)
+        assert peers[-1].recv(1) == b""
+    print("PASS: START excludes a departing member, final bytes:", len(tail))
 
 
 if __name__ == "__main__":
+    test_winner_on_simultaneous_disconnects()
     test_room_update_precedes_game_over_on_multiple_disconnects()
     test_night_excludes_target_disconnected_in_same_poll()
     test_start_after_disconnect()
+    test_start_after_disconnect(tail=b"\xf0")
+    test_start_after_disconnect(tail=frame(0xF0, 4, struct.pack("!QQ", 123, 0)))
     test_play_and_restart()
     test_idle_night()

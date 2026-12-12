@@ -101,7 +101,7 @@ enum {
     ERR_INTERNAL = 0x0C
 };
 
-// Chỉ dùng trong bộ nhớ. Header trên TCP được mã hóa từng trường.
+// Không gửi trực tiếp struct vì trình biên dịch có thể chèn byte đệm.
 struct message_header {
     uint8_t type;
     uint16_t length;
@@ -113,7 +113,7 @@ struct message_header {
 void protocol_encode_header(uint8_t *bytes, const struct message_header *header);
 void protocol_decode_header(struct message_header *header, const uint8_t *bytes);
 
-// Bên gọi bảo đảm vùng đọc hoặc ghi có đủ 2, 4 hoặc 8 byte tương ứng.
+// Bên gọi cần dành đủ 2, 4 hoặc 8 byte tùy kiểu số.
 void protocol_put_u16(uint8_t *bytes, uint16_t value);
 void protocol_put_u32(uint8_t *bytes, uint32_t value);
 void protocol_put_u64(uint8_t *bytes, uint64_t value);
@@ -121,11 +121,11 @@ uint16_t protocol_get_u16(const uint8_t *bytes);
 uint32_t protocol_get_u32(const uint8_t *bytes);
 uint64_t protocol_get_u64(const uint8_t *bytes);
 
-// name dài 1–PROTOCOL_MAX_NAME byte. bytes cần đủ 1 + strlen(name) byte.
+// Tên dài từ 1 đến PROTOCOL_MAX_NAME byte. Cần thêm 1 byte để lưu độ dài.
 size_t protocol_put_name(uint8_t *bytes, const char *name);
 
-// Khi đọc thành công, thêm NUL vào name và tăng offset qua trường Name.
-// Trả false nếu trường Name không hợp lệ, giữ nguyên offset và name.
+// Đọc thành công thì thêm NUL vào cuối tên và chuyển offset sang trường tiếp theo.
+// Nếu tên không hợp lệ, giữ nguyên name và offset.
 bool protocol_get_name(const uint8_t *body, size_t length, size_t *offset,
                        char name[PROTOCOL_MAX_NAME + 1]);
 

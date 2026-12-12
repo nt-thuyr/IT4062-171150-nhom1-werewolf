@@ -157,7 +157,6 @@ def test_protocol_samples():
         forward_sample(server_peer, client_peer, login_response)
         assert b"Logged in as alice" in wait_output(client, b"> ")
 
-        # PING/PONG đi ngay sau LOGIN trên cùng dòng byte ở mỗi chiều.
         kind, request_id, status, body = recv_frame(client_peer)
         assert (kind, request_id, status) == (0xF0, 2, 0)
         assert len(body) == 16 and body[8:] == bytes(8)
@@ -167,7 +166,7 @@ def test_protocol_samples():
         assert client_send_ms <= server_now <= time.monotonic_ns() // 1_000_000
         client_peer.sendall(frame(0xF1, request_id, struct.pack("!QQ", client_send_ms, server_now)))
 
-        # LIST dùng request ID kế tiếp trên cùng kết nối.
+        # Sau LOGIN và PING, LIST phải dùng mã yêu cầu tiếp theo trên cùng kết nối.
         command(client, "list")
         forward_sample(client_peer, server_peer, list_request)
         forward_sample(server_peer, client_peer, list_response)
@@ -265,6 +264,25 @@ def expect_room_members(peer, names):
     assert offset == len(body) and list(members) == names
     assert host_id == members[names[0]]
     return room_id, members
+
+
+def test_half_close(server):
+    for count, tail in [(1, b""), (3, b""), (1, frame(5, 10, b"abcd")[:-1]), (0, b"\x01")]:
+        with ExitStack() as stack:
+            peer = login_peer(stack, b"half")
+            ids = range(2, count + 2)
+            # Để lệnh cuối và FIN cùng chờ sẵn khi server đọc socket.
+            server.send_signal(signal.SIGSTOP)
+            try:
+                os.waitpid(server.pid, os.WUNTRACED)
+                peer.sendall(b"".join(frame(2, i) for i in ids) + tail)
+                peer.shutdown(socket.SHUT_WR)
+            finally:
+                server.send_signal(signal.SIGCONT)
+            for i in ids:
+                assert recv_frame(peer) == (3, i, 0, b"\x00\x00")
+            assert peer.recv(1) == b""
+    print("PASS: half-close preserves replies and discards incomplete frames")
 
 
 def test_heartbeat_timeout():
@@ -367,7 +385,7 @@ def test_room_administration():
         expect_room_members(host, names[:2])
         expect_room_members(member, names[:2])
 
-        # Phiên bị loại vẫn ở sảnh và có thể vào lại bằng JOIN.
+        # Người bị loại vẫn ở sảnh và có thể dùng JOIN để vào lại phòng.
         request(invited, 5, 4, room_bytes)
         for peer in (host, member, invited):
             expect_room_members(peer, names)
@@ -518,6 +536,7 @@ def main():
         initial_count = len(os.listdir(descriptors))
         test_demo()
         test_protocol_samples()
+        test_half_close(server)
         test_heartbeat_timeout()
         test_wire(server)
         test_room_capacity_and_display()
