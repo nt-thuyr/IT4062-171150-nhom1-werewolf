@@ -81,7 +81,7 @@ def test_silent_server():
 def test_five_clients():
     with ExitStack() as stack:
         address = "127.0.0.3"
-        server = launch(stack, "./build/server", address)
+        server = launch(stack, "./build/server", address, "--debug")
         wait_output(server, b"Listening on ")
         names = ["alice", "bob", "carol", "dave", "eve"]
         clients = []
@@ -118,9 +118,11 @@ def test_five_clients():
         wait_output(clients[seer - 1], b"is a werewolf")
         command(clients[wolf - 1], f"act {victim}")
         wait_output(clients[wolf - 1], b"Night action accepted")
-        command(clients[guard - 1], f"act {guard}")
+        command(host, "skip")
         for client in clients:
             output = wait_output(client, b"Living players may use chat <text>")
+            if client is host:
+                assert b"Skip accepted" in output, output
             assert f"Night result: {names[victim - 1]} died".encode() in output, output
             if client is clients[victim - 1]:
                 assert output.count(b"Role reveal:") == 5, output
@@ -145,8 +147,11 @@ def test_five_clients():
             output = wait_output(client, f"[Village] {names[seer - 1]}: hello village".encode())
             if client is not dead:
                 assert b"ghost-secret-739" not in output, output
+        command(host, "skip")
         for client in clients:
-            wait_output(client, b"Living players may use vote <player_id|0>", timeout=98)
+            output = wait_output(client, b"Living players may use vote <player_id|0>")
+            if client is host:
+                assert b"Skip accepted" in output, output
 
         for player_id, client in enumerate(clients, start=1):
             if player_id == victim:
@@ -155,8 +160,9 @@ def test_five_clients():
             wait_output(client, b"Vote accepted")
         command(host, "status")
         wait_output(host, b"Phase: Day vote | Time left:")
+        command(host, "skip")
         for client in clients:
-            output = wait_output(client, b"Game over: village wins", timeout=38)
+            output = wait_output(client, b"Game over: village wins")
             assert f"Day result: {names[wolf - 1]} was executed".encode() in output, output
             assert output.count(b"Role reveal:") == (5 if client is clients[wolf - 1] else 0), output
 

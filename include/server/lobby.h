@@ -15,6 +15,7 @@ struct room {
 };
 
 struct lobby {
+    bool debug_enabled;
     struct session sessions[MAX_SESSIONS];
     struct room rooms[MAX_SESSIONS];
     uint32_t next_session_id;

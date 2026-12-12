@@ -373,6 +373,12 @@ uint8_t lobby_handle_request(struct lobby *lobby, struct session *session,
 {
     // Kiểm tra payload trước đăng nhập để giữ thứ tự ưu tiên mã lỗi.
     switch (header->type) {
+    case MSG_DEBUG_SKIP_REQ:
+        if (header->length != 0) return ERR_INVALID_PAYLOAD;
+        if (session->id == 0) return ERR_UNAUTHENTICATED;
+        if (!lobby->debug_enabled || session->room == NULL ||
+            session->room->members[0] != session) return ERR_UNAUTHORIZED;
+        return game_skip_phase(&session->room->game, now_ms, events);
     case MSG_ROOM_LIST_REQ:
     case MSG_CREATE_ROOM_REQ:
     case MSG_JOIN_ROOM_REQ:

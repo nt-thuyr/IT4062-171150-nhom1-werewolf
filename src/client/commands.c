@@ -117,6 +117,14 @@ static void queue_command(struct client *client)
         return;
     }
 
+    if (strcmp(command, "skip") == 0 && argument[0] == '\0') {
+        if (!queue_request(client, MSG_DEBUG_SKIP_REQ, NULL, 0)) {
+            show_message(TUI_LOG_ERROR, "Could not queue skip request");
+            prompt(client);
+        }
+        return;
+    }
+
     if (client->game.active && !client->game.over &&
         (strcmp(command, "leave") != 0 || argument[0] != '\0')) {
         if (strcmp(command, "chat") == 0 && argument[0] != '\0') {

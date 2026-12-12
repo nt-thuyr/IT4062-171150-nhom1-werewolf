@@ -22,6 +22,14 @@
 | `0x12 MSG_KICK_REQ` | C→S | `target_user_id:u32` |
 | `0x13 MSG_KICK_NOTIF` | S→C | `reason:u8` (1 = chủ phòng loại) |
 | `0x14 MSG_START_GAME_REQ` | C→S | Rỗng |
+| `0x16 MSG_DEBUG_SKIP_REQ` | C→S | Rỗng; lệnh client `skip` |
+
+Server chỉ bật debug khi chạy `./build/server [bind-ipv4] --debug`.
+Request skip yêu cầu đăng nhập, ở trong phòng, là Chủ phòng và ván đang chạy.
+Body không rỗng trả `ERR_INVALID_PAYLOAD`, chưa đăng nhập trả `ERR_UNAUTHENTICATED`,
+debug tắt/không có quyền trả `ERR_UNAUTHORIZED`, không có ván đang chạy trả
+`ERR_WRONG_PHASE`. Mỗi request chốt đúng một pha bằng luật timeout hiện có;
+deadline pha mới tính từ thời điểm xử lý request. `MSG_RESPONSE` đi trước push event.
 
 `RoomInfo` gồm `room_id:u32`, `room_name:Name`, `player_count:u8`, `max_players:u8`.
 

@@ -270,6 +270,10 @@ enum game_result game_handle_command(struct game *game, uint32_t player_id,
 enum game_result game_handle_timeout(struct game *game, uint64_t now_ms,
                                      struct game_event_batch *events);
 
+/* Chốt đúng một pha ngay tại now_ms, dùng cùng luật với timeout. */
+enum game_result game_skip_phase(struct game *game, uint64_t now_ms,
+                                 struct game_event_batch *events);
+
 /*
  * Người sống rời được coi là chết: bỏ lượt của họ, bỏ mục tiêu Sói và phiếu
  * nhắm vào họ, rồi xét thắng. Tiên tri/Bảo vệ đã hành động vẫn tính đủ lượt.

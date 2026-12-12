@@ -425,10 +425,11 @@ static nfds_t prepare_poll(struct pollfd *slots, const struct lobby *lobby,
     return slot_count;
 }
 
-int serve_sessions(int listener, const char *bind_ip)
+int serve_sessions(int listener, const char *bind_ip, bool debug_enabled)
 {
     struct pollfd slots[MAX_SESSIONS + 1] = {{.fd = listener, .events = POLLIN}};
-    struct lobby lobby = {.next_session_id = 1, .next_room_id = 1};
+    struct lobby lobby = {.next_session_id = 1, .next_room_id = 1,
+                          .debug_enabled = debug_enabled};
     for (size_t i = 1; i <= MAX_SESSIONS; ++i) {
         slots[i].fd = -1;
     }

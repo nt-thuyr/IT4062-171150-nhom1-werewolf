@@ -110,11 +110,81 @@ static void test_log_game_errors(void)
     close(log_pipe[0]);
 }
 
+static void test_debug_skip(void)
+{
+    struct lobby lobby = {0};
+    struct room *room = &lobby.rooms[0];
+    const uint32_t ids[] = {1, 2, 3, 4, 5};
+    struct game_event_batch events = {0};
+    const struct game_start_input input = {
+        .player_ids = ids, .player_count = 5, .random_seed = 42,
+        .times = {6, 7, 8}
+    };
+    assert(game_init(&room->game, &input, &events) == GAME_RESULT_OK);
+    room->count = 5;
+    for (size_t i = 0; i < 5; ++i) {
+        room->members[i] = &lobby.sessions[i];
+        lobby.sessions[i].id = ids[i];
+        lobby.sessions[i].room = room;
+    }
+    struct session *host = room->members[0];
+    struct message_header request = {.type = MSG_DEBUG_SKIP_REQ, .request_id = 1};
+    struct session *target = NULL;
+    struct game saved = room->game;
+    assert(lobby_handle_request(&lobby, host, &request, 100, &target, &events) == ERR_UNAUTHORIZED);
+    lobby.debug_enabled = true;
+    assert(lobby_handle_request(&lobby, room->members[1], &request, 100,
+                                &target, &events) == ERR_UNAUTHORIZED);
+    assert(memcmp(&room->game, &saved, sizeof saved) == 0);
+    request.length = 1;
+    assert(lobby_handle_request(&lobby, host, &request, 100, &target, &events) == ERR_INVALID_PAYLOAD);
+    request.length = 0;
+    struct session outsider = {0};
+    assert(lobby_handle_request(&lobby, &outsider, &request, 100,
+                                &target, &events) == ERR_UNAUTHENTICATED);
+    outsider.id = 99;
+    assert(lobby_handle_request(&lobby, &outsider, &request, 100,
+                                &target, &events) == ERR_UNAUTHORIZED);
+
+    const enum game_phase phases[] = {
+        GAME_PHASE_DAY_DISCUSS, GAME_PHASE_DAY_VOTE, GAME_PHASE_NIGHT
+    };
+    const uint64_t durations[] = {7000, 8000, 6000};
+    for (size_t i = 0; i < 3; ++i) {
+        uint64_t now = 100 + i;
+        /* Same starting state + same now: skipping must match normal settlement. */
+        struct game expected = room->game;
+        struct game_event_batch expected_events = {0};
+        expected.deadline_ms = now;
+        assert(game_handle_timeout(&expected, now, &expected_events) == GAME_RESULT_OK);
+        host->queued = host->sent = 0;
+        process_request(&lobby, host, &request, (int64_t)now);
+        assert(room->game.phase == phases[i]);
+        assert(room->game.phase_started_ms == now);
+        assert(room->game.deadline_ms == now + durations[i]);
+        assert(memcmp(&room->game, &expected, sizeof expected) == 0);
+        struct message_header reply;
+        protocol_decode_header(&reply, host->output);
+        assert(reply.type == MSG_RESPONSE && reply.status == ERR_SUCCESS);
+        assert(reply.request_id == request.request_id);
+        protocol_decode_header(&reply, host->output + PROTOCOL_HEADER_SIZE);
+        assert(reply.type == (i == 0 ? MSG_NIGHT_RESULT :
+                              i == 1 ? MSG_PHASE_CHANGE : MSG_DAY_RESULT));
+    }
+    room->game.phase = GAME_PHASE_OVER;
+    assert(lobby_handle_request(&lobby, host, &request, 104, &target, &events) == ERR_WRONG_PHASE);
+    assert(events.count == 0);
+    room->game = (struct game){0};
+    assert(lobby_handle_request(&lobby, host, &request, 104, &target, &events) == ERR_WRONG_PHASE);
+}
+
 int main(void)
 {
     test_cleanup_before_next_request();
     puts("PASS: clean up a session marked closing before the next request");
     test_log_game_errors();
     puts("PASS: log errors from game timeout and player departure");
+    test_debug_skip();
+    puts("PASS: debug skip permissions, one phase per request, deadlines and response ordering");
     return 0;
 }

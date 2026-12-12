@@ -4,17 +4,26 @@
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 int main(int argc, char *argv[])
 {
-    if (argc > 2) {
-        fprintf(stderr, "Usage: %s [bind-ipv4]\n", argv[0]);
-        return EXIT_FAILURE;
+    bool debug_enabled = false;
+    const char *bind_ip = WEREWOLF_DEFAULT_ADDRESS;
+    bool has_bind_ip = false;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--debug") == 0 && !debug_enabled) {
+            debug_enabled = true;
+        } else if (argv[i][0] != '-' && !has_bind_ip) {
+            bind_ip = argv[i];
+            has_bind_ip = true;
+        } else {
+            fprintf(stderr, "Usage: %s [bind-ipv4] [--debug]\n", argv[0]);
+            return EXIT_FAILURE;
+        }
     }
-
-    const char *bind_ip = argc == 2 ? argv[1] : WEREWOLF_DEFAULT_ADDRESS;
     struct sockaddr_in address = {
         .sin_family = AF_INET,
         .sin_port = htons(WEREWOLF_PORT),
@@ -51,7 +60,7 @@ int main(int argc, char *argv[])
     }
 
     // Chuyển socket lắng nghe cho vòng lặp quản lý phiên.
-    int result = serve_sessions(listener, bind_ip);
+    int result = serve_sessions(listener, bind_ip, debug_enabled);
     close(listener);
     return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

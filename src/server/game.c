@@ -1005,6 +1005,21 @@ enum game_result game_handle_command(struct game *game, uint32_t player_id,
     return GAME_RESULT_OK;
 }
 
+enum game_result game_skip_phase(struct game *game, uint64_t now_ms,
+                                 struct game_event_batch *events)
+{
+    if (events != NULL) events->count = 0;
+    if (game == NULL || events == NULL) return GAME_RESULT_INTERNAL;
+    if (!game->initialized || game_is_over(game)) return GAME_RESULT_WRONG_PHASE;
+    switch (game->phase)
+    {
+    case GAME_PHASE_NIGHT: return settle_night(game, now_ms, events);
+    case GAME_PHASE_DAY_DISCUSS: return open_day_vote(game, now_ms, events);
+    case GAME_PHASE_DAY_VOTE: return settle_day_vote(game, now_ms, events);
+    default: return GAME_RESULT_WRONG_PHASE;
+    }
+}
+
 enum game_result game_handle_timeout(struct game *game, uint64_t now_ms,
                                      struct game_event_batch *events)
 {
