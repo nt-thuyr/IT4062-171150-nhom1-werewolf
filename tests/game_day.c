@@ -150,6 +150,12 @@ static bool test_vote_validation_and_winner(void)
     CHECK(game_is_over(&game));
     CHECK(game.winner == GAME_FACTION_VILLAGE);
     CHECK(!wolf->alive);
+    CHECK(events.count == 3);
+    CHECK(events.events[0].type == GAME_EVENT_DAY_RESULT);
+    CHECK(events.events[1].type == GAME_EVENT_ROLE_REVEAL);
+    CHECK(events.events[1].recipient_count == 1);
+    CHECK(events.events[1].recipient_ids[0] == wolf->id);
+    CHECK(events.events[2].type == GAME_EVENT_GAME_OVER);
     CHECK(event_of(&events, GAME_EVENT_DAY_RESULT)->data.day_result.executed_player_id == wolf->id);
     CHECK(event_of(&events, GAME_EVENT_GAME_OVER)->data.game_over.winner == GAME_FACTION_VILLAGE);
     return true;
@@ -246,9 +252,109 @@ static bool test_custom_phase_times(void)
     return true;
 }
 
+static bool check_reveal(const struct game *game,
+                         const struct game_event_batch *events, uint32_t victim)
+{
+    CHECK(events->count == 3);
+    CHECK(events->events[0].type == GAME_EVENT_NIGHT_RESULT ||
+          events->events[0].type == GAME_EVENT_DAY_RESULT);
+    const struct game_event *reveal = &events->events[1];
+    CHECK(reveal->type == GAME_EVENT_ROLE_REVEAL);
+    CHECK(reveal->recipient_count == 1 && reveal->recipient_ids[0] == victim);
+    CHECK(!game_find_player(game, victim)->alive);
+    CHECK(events->events[2].type == GAME_EVENT_PHASE_CHANGE ||
+          events->events[2].type == GAME_EVENT_GAME_OVER);
+    size_t count = 0;
+    for (size_t i = 0; i < game->player_count; ++i) {
+        if (!game->players[i].connected) continue;
+        CHECK(reveal->data.role_reveal.player_ids[count] == game->players[i].id);
+        CHECK(reveal->data.role_reveal.roles[count] == game->players[i].role);
+        ++count;
+    }
+    CHECK(reveal->data.role_reveal.count == count);
+    return true;
+}
+
+static bool test_dead_chat_and_reveal(void)
+{
+    struct game game = {0};
+    struct game_event_batch events = {0};
+    CHECK(init_game(&game, 7, 600, 0, 66));
+    struct game_player *wolf = role_player(&game, GAME_ROLE_WEREWOLF, 0);
+    struct game_player *victim = role_player(&game, GAME_ROLE_VILLAGER, 0);
+    struct game_player *leaver = role_player(&game, GAME_ROLE_VILLAGER, 1);
+    CHECK(wolf && victim && leaver);
+    CHECK(game_handle_player_left(&game, leaver->id, 1, &events) == GAME_RESULT_OK);
+    CHECK(event_of(&events, GAME_EVENT_ROLE_REVEAL) == NULL);
+    wolf->night_action_submitted = true;
+    wolf->night_target_id = victim->id;
+    CHECK(game_handle_timeout(&game, game.deadline_ms, &events) == GAME_RESULT_OK);
+    CHECK(check_reveal(&game, &events, victim->id));
+    CHECK(game_handle_timeout(&game, game.deadline_ms - 1, &events) == GAME_RESULT_OK);
+    CHECK(events.count == 0);
+
+    /* A second death includes the old dead member, but only reveals to the new one. */
+    set_phase(&game, GAME_PHASE_DAY_VOTE);
+    for (size_t i = 0; i < game.player_count; ++i) {
+        struct game_player *p = &game.players[i];
+        if (p->alive && p->id != wolf->id) {
+            p->vote_submitted = true;
+            p->vote_target_id = wolf->id;
+        }
+    }
+    CHECK(game_handle_timeout(&game, game.deadline_ms, &events) == GAME_RESULT_OK);
+    CHECK(check_reveal(&game, &events, wolf->id));
+    CHECK(!game_is_over(&game));
+    const enum game_phase phases[] = {GAME_PHASE_NIGHT, GAME_PHASE_DAY_DISCUSS,
+                                      GAME_PHASE_DAY_VOTE};
+    uint32_t living = role_player(&game, GAME_ROLE_WEREWOLF, 1)->id;
+    for (size_t i = 0; i < 3; ++i) {
+        set_phase(&game, phases[i]);
+        CHECK(chat(&game, victim->id, GAME_CHAT_DEAD, "ghost", &events) == GAME_RESULT_OK);
+        CHECK(events.count == 1 && events.events[0].recipient_count == 2);
+        CHECK(has_recipient(&events.events[0], victim->id));
+        CHECK(has_recipient(&events.events[0], wolf->id));
+        CHECK(!has_recipient(&events.events[0], living));
+        CHECK(!has_recipient(&events.events[0], leaver->id));
+        CHECK(chat(&game, living, GAME_CHAT_DEAD, "no", &events) == GAME_RESULT_UNAUTHORIZED);
+        CHECK(chat(&game, victim->id, GAME_CHAT_VILLAGE, "no", &events) == GAME_RESULT_UNAUTHORIZED);
+        CHECK(chat(&game, victim->id, GAME_CHAT_WEREWOLF, "no", &events) == GAME_RESULT_UNAUTHORIZED);
+        CHECK(chat(&game, leaver->id, GAME_CHAT_DEAD, "no", &events) == GAME_RESULT_UNAUTHORIZED);
+    }
+    set_phase(&game, GAME_PHASE_DAY_DISCUSS);
+    CHECK(chat(&game, living, GAME_CHAT_VILLAGE, "hello", &events) == GAME_RESULT_OK);
+    CHECK(has_recipient(&events.events[0], victim->id));
+    CHECK(game_handle_player_left(&game, wolf->id, 2, &events) == GAME_RESULT_OK);
+    CHECK(events.count == 0);
+    CHECK(chat(&game, victim->id, GAME_CHAT_DEAD, "alone", &events) == GAME_RESULT_OK);
+    CHECK(events.events[0].recipient_count == 1);
+    /* A failure after appending result/reveal must roll back the death and batch. */
+    for (size_t phase_index = 0; phase_index < 2; ++phase_index) {
+        struct game failing = game;
+        failing.phase = phase_index == 0 ? GAME_PHASE_NIGHT : GAME_PHASE_DAY_VOTE;
+        uint32_t target = role_player(&failing, GAME_ROLE_GUARD, 0)->id;
+        for (size_t i = 0; i < failing.player_count; ++i) {
+            struct game_player *p = &failing.players[i];
+            p->night_action_submitted = p->alive && p->role == GAME_ROLE_WEREWOLF;
+            p->night_target_id = target;
+            p->vote_submitted = p->alive && p->id != target;
+            p->vote_target_id = target;
+        }
+        struct game saved = failing;
+        CHECK(game_handle_timeout(&failing, UINT64_MAX - 1, &events) == GAME_RESULT_INTERNAL);
+        CHECK(events.count == 0);
+        CHECK(memcmp(&failing, &saved, sizeof saved) == 0);
+    }
+    game.phase = GAME_PHASE_OVER;
+    CHECK(chat(&game, victim->id, GAME_CHAT_DEAD, "over", &events) == GAME_RESULT_WRONG_PHASE);
+    CHECK(events.count == 0);
+    return true;
+}
+
 int main(void)
 {
-    if (!test_day_and_wolf_chat_rules() || !test_vote_validation_and_winner() ||
+    if (!test_dead_chat_and_reveal() ||
+        !test_day_and_wolf_chat_rules() || !test_vote_validation_and_winner() ||
         !test_repeat_vote_dead_voter_and_tie_white() ||
         !test_timeout_closes_voting_and_discussion() ||
         !test_custom_phase_times()) return 1;

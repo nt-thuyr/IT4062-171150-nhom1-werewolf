@@ -120,13 +120,10 @@ static void queue_command(struct client *client)
     if (client->game.active && !client->game.over &&
         (strcmp(command, "leave") != 0 || argument[0] != '\0')) {
         if (strcmp(command, "chat") == 0 && argument[0] != '\0') {
-            if (!game_self_alive(client)) {
-                show_message(TUI_LOG_ERROR, "Dead players can only observe");
-                prompt(client);
-                return;
-            }
             uint8_t scope;
-            if (client->game.phase == PROTOCOL_PHASE_DAY_DISCUSS) {
+            if (!game_self_alive(client)) {
+                scope = PROTOCOL_CHAT_DEAD;
+            } else if (client->game.phase == PROTOCOL_PHASE_DAY_DISCUSS) {
                 scope = PROTOCOL_CHAT_VILLAGE;
             } else if (client->game.phase == PROTOCOL_PHASE_NIGHT &&
                        client->game.role == PROTOCOL_ROLE_WEREWOLF) {

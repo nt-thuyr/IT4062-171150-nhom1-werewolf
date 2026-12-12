@@ -38,6 +38,7 @@ enum {
     MSG_START_GAME_REQ = 0x14,
     MSG_ROOM_SETTINGS_REQ = 0x15,
     MSG_ROLE_ASSIGN = 0x20,
+    MSG_ROLE_REVEAL = 0x21,
     MSG_WOLF_TEAM_INFO = 0x22,
     MSG_PHASE_CHANGE = 0x30,
     MSG_NIGHT_ACTION_REQ = 0x31,
@@ -75,7 +76,8 @@ enum protocol_faction {
 
 enum protocol_chat_scope {
     PROTOCOL_CHAT_VILLAGE = 0,
-    PROTOCOL_CHAT_WEREWOLF = 1
+    PROTOCOL_CHAT_WEREWOLF = 1,
+    PROTOCOL_CHAT_DEAD = 2
 };
 
 enum {

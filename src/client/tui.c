@@ -359,7 +359,7 @@ static void draw_info(const struct tui_view *view)
             }
         }
         if (!view->self_alive) {
-            mvwprintw(info_window, 5, 2, "Spectating");
+            mvwprintw(info_window, 5, 2, "chat <message> (dead only)");
         } else if (view->phase == PROTOCOL_PHASE_NIGHT) {
             if (view->role != PROTOCOL_ROLE_VILLAGER)
                 mvwprintw(info_window, 5, 2, "act <player_id>");

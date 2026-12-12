@@ -189,11 +189,14 @@ static bool test_night_result_then_werewolf_win(void)
     };
     CHECK(game_handle_command(&game, wolf->id, 1100, &command, &events) ==
           GAME_RESULT_OK);
-    CHECK(events.count == 2);
+    CHECK(events.count == 3);
     CHECK(events.events[0].type == GAME_EVENT_NIGHT_RESULT);
     CHECK(events.events[0].data.night_result.killed_player_id == target->id);
-    CHECK(events.events[1].type == GAME_EVENT_GAME_OVER);
-    CHECK(events.events[1].data.game_over.winner ==
+    CHECK(events.events[1].type == GAME_EVENT_ROLE_REVEAL);
+    CHECK(events.events[1].recipient_count == 1);
+    CHECK(events.events[1].recipient_ids[0] == target->id);
+    CHECK(events.events[2].type == GAME_EVENT_GAME_OVER);
+    CHECK(events.events[2].data.game_over.winner ==
           GAME_FACTION_WEREWOLF);
     CHECK(game_is_over(&game));
     return true;

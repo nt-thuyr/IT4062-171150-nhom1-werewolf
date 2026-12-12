@@ -2,6 +2,7 @@
 #define WEREWOLF_CLIENT_INTERNAL_H
 
 #include "client/tui.h"
+#include "client/lobby.h"
 #include "protocol.h"
 
 enum {
@@ -37,6 +38,9 @@ struct game_view {
     uint8_t player_count;
     uint32_t player_ids[PROTOCOL_MAX_PLAYERS];
     bool alive[PROTOCOL_MAX_PLAYERS];
+    bool role_known[PROTOCOL_MAX_PLAYERS];
+    enum protocol_role revealed_roles[PROTOCOL_MAX_PLAYERS];
+    bool roles_revealed;
     uint8_t wolf_count;
     uint32_t wolf_ids[PROTOCOL_MAX_PLAYERS];
 };

@@ -185,6 +185,28 @@ static void add_connected_recipients(const struct game *game,
     }
 }
 
+static bool append_role_reveal(const struct game *game, uint32_t player_id,
+                               struct game_event_batch *events)
+{
+    const struct game_player *recipient = game_find_player(game, player_id);
+    if (recipient == NULL || recipient->alive || !recipient->connected)
+        return false;
+    struct game_event *event;
+    if (!append_event(events, GAME_EVENT_ROLE_REVEAL, &event))
+        return false;
+    event->recipient_count = 1;
+    event->recipient_ids[0] = player_id;
+    for (size_t i = 0; i < game->player_count; ++i)
+    {
+        const struct game_player *player = &game->players[i];
+        if (!player->connected) continue;
+        size_t index = event->data.role_reveal.count++;
+        event->data.role_reveal.player_ids[index] = player->id;
+        event->data.role_reveal.roles[index] = player->role;
+    }
+    return true;
+}
+
 static bool valid_night_target(const struct game_player *actor,
                                const struct game_player *target)
 {
@@ -349,6 +371,9 @@ static enum game_result settle_day_vote(struct game *game, uint64_t now_ms,
     }
     add_connected_recipients(&next_game, event);
     event->data.day_result.executed_player_id = executed_id;
+    if (executed_id != 0 &&
+        !append_role_reveal(&next_game, executed_id, &next_events))
+        return GAME_RESULT_INTERNAL;
 
     enum game_result winner_result =
         game_check_winner(&next_game, &next_events);
@@ -418,7 +443,7 @@ static enum game_result handle_chat(struct game *game, uint32_t player_id,
                                     struct game_event_batch *events)
 {
     struct game_player *actor = find_player_mutable(game, player_id);
-    if (actor == NULL || !actor->alive || !actor->connected)
+    if (actor == NULL || !actor->connected)
     {
         return GAME_RESULT_UNAUTHORIZED;
     }
@@ -431,6 +456,13 @@ static enum game_result handle_chat(struct game *game, uint32_t player_id,
         return GAME_RESULT_INVALID_PAYLOAD;
     }
 
+    unsigned scope = (unsigned)command->data.chat.scope;
+    if (scope > GAME_CHAT_DEAD)
+        return GAME_RESULT_INVALID_PAYLOAD;
+    bool dead_chat = command->data.chat.scope == GAME_CHAT_DEAD;
+    if ((dead_chat && actor->alive) || (!dead_chat && !actor->alive))
+        return GAME_RESULT_UNAUTHORIZED;
+
     bool wolf_chat =
         command->data.chat.scope == GAME_CHAT_WEREWOLF &&
         game->phase == GAME_PHASE_NIGHT &&
@@ -438,12 +470,7 @@ static enum game_result handle_chat(struct game *game, uint32_t player_id,
     bool village_chat =
         command->data.chat.scope == GAME_CHAT_VILLAGE &&
         game->phase == GAME_PHASE_DAY_DISCUSS;
-    unsigned scope = (unsigned)command->data.chat.scope;
-    if (scope > GAME_CHAT_WEREWOLF)
-    {
-        return GAME_RESULT_INVALID_PAYLOAD;
-    }
-    if (!wolf_chat && !village_chat)
+    if (!dead_chat && !wolf_chat && !village_chat)
     {
         return command->data.chat.scope == GAME_CHAT_WEREWOLF &&
                        actor->role != GAME_ROLE_WEREWOLF
@@ -456,7 +483,13 @@ static enum game_result handle_chat(struct game *game, uint32_t player_id,
     {
         return GAME_RESULT_INTERNAL;
     }
-    if (wolf_chat)
+    if (dead_chat)
+    {
+        for (size_t i = 0; i < game->player_count; ++i)
+            if (game->players[i].connected && !game->players[i].alive)
+                event->recipient_ids[event->recipient_count++] = game->players[i].id;
+    }
+    else if (wolf_chat)
     {
         for (size_t i = 0; i < game->player_count; ++i)
         {
@@ -671,6 +704,9 @@ static enum game_result settle_night(struct game *game, uint64_t now_ms,
     {
         return GAME_RESULT_INTERNAL;
     }
+    if (killed_id != 0 &&
+        !append_role_reveal(&next_game, killed_id, &next_events))
+        return GAME_RESULT_INTERNAL;
 
     enum game_result winner_result =
         game_check_winner(&next_game, &next_events);

@@ -326,7 +326,7 @@ static uint8_t handle_game_request(struct session *session,
     switch (header->type) {
     case MSG_CHAT_MSG:
         if (header->length < 2 || header->length > 1 + GAME_MAX_CHAT_BYTES ||
-            body[0] > GAME_CHAT_WEREWOLF ||
+            body[0] > GAME_CHAT_DEAD ||
             memchr(body + 1, '\0', header->length - 1) != NULL) {
             return ERR_INVALID_PAYLOAD;
         }
@@ -409,6 +409,36 @@ static void send_game_event(const struct room *room, const struct game_event *ev
     struct message_header header = {0};
     uint8_t body[PROTOCOL_MAX_BODY];
     switch (event->type) {
+    case GAME_EVENT_ROLE_REVEAL: {
+        uint8_t count = event->data.role_reveal.count;
+        if (count == 0 || count > PROTOCOL_MAX_PLAYERS ||
+            1 + (size_t)count * 5 > sizeof body || event->recipient_count != 1)
+            return;
+        const struct game_player *recipient =
+            game_find_player(&room->game, event->recipient_ids[0]);
+        if (recipient == NULL || !recipient->connected || recipient->alive)
+            return;
+        size_t connected_count = 0;
+        for (size_t i = 0; i < room->game.player_count; ++i)
+            if (room->game.players[i].connected) ++connected_count;
+        if (count != connected_count) return;
+        header.type = MSG_ROLE_REVEAL;
+        header.length = 1 + count * 5;
+        body[0] = count;
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t id = event->data.role_reveal.player_ids[i];
+            enum game_role role = event->data.role_reveal.roles[i];
+            const struct game_player *player = game_find_player(&room->game, id);
+            if (role < GAME_ROLE_WEREWOLF || role > GAME_ROLE_GUARD ||
+                player == NULL || !player->connected || player->role != role)
+                return;
+            for (size_t j = 0; j < i; ++j)
+                if (event->data.role_reveal.player_ids[j] == id) return;
+            protocol_put_u32(body + 1 + i * 5, id);
+            body[5 + i * 5] = (uint8_t)role;
+        }
+        break;
+    }
     case GAME_EVENT_ROLE_ASSIGN:
         header.type = MSG_ROLE_ASSIGN;
         header.length = 1;

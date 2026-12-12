@@ -60,7 +60,8 @@ enum game_faction
 enum game_chat_scope
 {
     GAME_CHAT_VILLAGE = 0,
-    GAME_CHAT_WEREWOLF = 1
+    GAME_CHAT_WEREWOLF = 1,
+    GAME_CHAT_DEAD = 2
 };
 
 /* status_code của MSG_RESPONSE */
@@ -165,7 +166,8 @@ enum game_event_type
     GAME_EVENT_NIGHT_RESULT,
     GAME_EVENT_DAY_RESULT,
     GAME_EVENT_CHAT,
-    GAME_EVENT_GAME_OVER
+    GAME_EVENT_GAME_OVER,
+    GAME_EVENT_ROLE_REVEAL
 };
 
 struct game_event
@@ -182,6 +184,12 @@ struct game_event
 
     union
     {
+        struct
+        {
+            uint8_t count;
+            uint32_t player_ids[PROTOCOL_MAX_PLAYERS];
+            enum game_role roles[PROTOCOL_MAX_PLAYERS];
+        } role_reveal;
         struct
         {
             enum game_role role;

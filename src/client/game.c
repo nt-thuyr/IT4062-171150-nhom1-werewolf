@@ -43,6 +43,7 @@ bool game_push_type(uint8_t type)
 {
     switch (type) {
     case MSG_ROLE_ASSIGN:
+    case MSG_ROLE_REVEAL:
     case MSG_WOLF_TEAM_INFO:
     case MSG_PHASE_CHANGE:
     case MSG_SEER_RESULT:
@@ -64,6 +65,40 @@ bool handle_game_push(struct client *client, const struct message_header *header
     }
 
     switch (header->type) {
+    case MSG_ROLE_REVEAL: {
+        int self = game_player_index(&client->game, client->room.self_id);
+        if (!client->game.active || client->game.over || self < 0 ||
+            client->game.alive[self] || client->game.roles_revealed || header->length < 1)
+            return false;
+        uint8_t count = body[0];
+        if (count == 0 || count > PROTOCOL_MAX_PLAYERS ||
+            header->length != 1 + (size_t)count * 5)
+            return false;
+        bool known[PROTOCOL_MAX_PLAYERS] = {0};
+        enum protocol_role roles[PROTOCOL_MAX_PLAYERS] = {0};
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t id = protocol_get_u32(body + 1 + i * 5);
+            uint8_t role = body[5 + i * 5];
+            int index = game_player_index(&client->game, id);
+            if (index < 0 || known[index] || role < PROTOCOL_ROLE_WEREWOLF ||
+                role > PROTOCOL_ROLE_GUARD || room_player_name(client, id) == NULL)
+                return false;
+            known[index] = true;
+            roles[index] = (enum protocol_role)role;
+        }
+        if (!known[self] || roles[self] != client->game.role || count != client->room.count)
+            return false;
+        memcpy(client->game.role_known, known, sizeof known);
+        memcpy(client->game.revealed_roles, roles, sizeof roles);
+        client->game.roles_revealed = true;
+        for (size_t i = 0; i < client->game.player_count; ++i) {
+            if (!known[i]) continue;
+            show_message(TUI_LOG_SYSTEM, "Role reveal: %s (#%" PRIu32 ") -> %s",
+                         room_player_name(client, client->game.player_ids[i]),
+                         client->game.player_ids[i], role_name(roles[i]));
+        }
+        return true;
+    }
     case MSG_ROLE_ASSIGN:
         if (header->length != 1 || body[0] < PROTOCOL_ROLE_WEREWOLF ||
             body[0] > PROTOCOL_ROLE_GUARD || client->room.id == 0) {
@@ -159,6 +194,9 @@ bool handle_game_push(struct client *client, const struct message_header *header
         printf("%sPhase: %s (%u seconds)\n", client->rich_terminal ? "" : "\n",
                phase_name(client->game.phase), (unsigned)duration);
         set_style(client, ANSI_RESET);
+        if (!game_self_alive(client)) {
+            show_message(TUI_LOG_SYSTEM, "Dead players may use chat <text> in every phase");
+        }
         if (client->game.phase == PROTOCOL_PHASE_NIGHT) {
             puts("Use act <player_id> if your role has a night action");
             if (client->game.role == PROTOCOL_ROLE_WEREWOLF) {
@@ -273,18 +311,24 @@ bool handle_game_push(struct client *client, const struct message_header *header
     }
     case MSG_CHAT_NOTIF: {
         if (header->length < 6 || header->length > 5 + PROTOCOL_MAX_CHAT_BYTES ||
-            body[0] > PROTOCOL_CHAT_WEREWOLF ||
+            body[0] > PROTOCOL_CHAT_DEAD ||
             memchr(body + 5, '\0', header->length - 5) != NULL) {
             return false;
         }
         uint32_t from_id = protocol_get_u32(body + 1);
-        if (from_id == 0 || game_player_index(&client->game, from_id) < 0 ||
+        int from_index = game_player_index(&client->game, from_id);
+        int self = game_player_index(&client->game, client->room.self_id);
+        if (from_id == 0 || from_index < 0 ||
+            (body[0] == PROTOCOL_CHAT_DEAD &&
+             (!client->game.active || client->game.over || self < 0 ||
+              client->game.alive[self] || client->game.alive[from_index])) ||
             (body[0] == PROTOCOL_CHAT_WEREWOLF &&
              client->game.role != PROTOCOL_ROLE_WEREWOLF)) {
             return false;
         }
         set_style(client, body[0] == PROTOCOL_CHAT_WEREWOLF ? ANSI_RED : ANSI_GREEN);
-        fputs(body[0] == PROTOCOL_CHAT_WEREWOLF ? "[Wolves] " : "[Village] ",
+        fputs(body[0] == PROTOCOL_CHAT_DEAD ? "[Dead] " :
+              body[0] == PROTOCOL_CHAT_WEREWOLF ? "[Wolves] " : "[Village] ",
               stdout);
         print_player_id(client, from_id);
         fputs(": ", stdout);
@@ -294,9 +338,11 @@ bool handle_game_push(struct client *client, const struct message_header *header
         message[message_length] = '\0';
         if (tui_is_active()) {
             const char *name = room_player_name(client, from_id);
-            tui_log(body[0] == PROTOCOL_CHAT_WEREWOLF
+            tui_log(body[0] == PROTOCOL_CHAT_DEAD ? TUI_LOG_SYSTEM :
+                    body[0] == PROTOCOL_CHAT_WEREWOLF
                         ? TUI_LOG_WOLVES : TUI_LOG_VILLAGE,
-                    "%s: %s", name == NULL ? "unknown" : name, message);
+                    "%s%s: %s", body[0] == PROTOCOL_CHAT_DEAD ? "[Dead] " : "",
+                    name == NULL ? "unknown" : name, message);
         }
         print_name(message);
         putchar('\n');

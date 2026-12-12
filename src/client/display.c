@@ -230,6 +230,15 @@ static void print_time_left(const struct client *client)
 
 void print_game_status(const struct client *client)
 {
+    if (client->game.active && !game_self_alive(client)) {
+        for (size_t i = 0; i < client->game.player_count; ++i) {
+            if (!client->game.role_known[i]) continue;
+            const char *name = room_player_name(client, client->game.player_ids[i]);
+            show_message(TUI_LOG_SYSTEM, "Role reveal: %s (#%" PRIu32 ") -> %s",
+                         name == NULL ? "player" : name, client->game.player_ids[i],
+                         role_name(client->game.revealed_roles[i]));
+        }
+    }
     if (tui_is_active()) {
         tui_log(TUI_LOG_SYSTEM, "Status refreshed");
         refresh_tui(client);

@@ -32,6 +32,7 @@
 | Type | Hướng | Body |
 |---|---|---|
 | `0x20 MSG_ROLE_ASSIGN` | S→người nhận vai | `role_id:u8` (1 Sói, 2 Dân, 3 Tiên tri, 4 Bảo vệ) |
+| `0x21 MSG_ROLE_REVEAL` | S→người vừa chết | `count:u8`, entries gồm `player_id:u32`, `role:u8` |
 | `0x22 MSG_WOLF_TEAM_INFO` | S→Sói | `count:u8`, `wolf_ids:u32[count]` |
 | `0x30 MSG_PHASE_CHANGE` | S→phòng | `phase:u8`, `duration_sec:u16`, `deadline_ms:u64` (monotonic của server) |
 | `0x31 MSG_NIGHT_ACTION_REQ` | C→S | `target_id:u32` |
@@ -44,7 +45,18 @@
 | `0x38 MSG_GAME_OVER` | S→phòng | `winner:u8` (0 hủy, 1 Dân, 2 Sói), `summary:bytes` |
 | `0x39 MSG_CHAT_NOTIF` | S→C | `scope:u8`, `from_id:u32`, `message:bytes` |
 
-`phase` nhận 1 (Đêm), 2 (Thảo luận), 3 (Bỏ phiếu). `scope` nhận 0 (Làng) hoặc 1 (Sói).
+`phase` nhận 1 (Đêm), 2 (Thảo luận), 3 (Bỏ phiếu). `scope` nhận 0 (Làng), 1 (Sói), 2 (Người chết).
+
+Người chết còn kết nối dùng `chat <text>` vào scope 2 ở mọi pha khi ván chạy;
+chỉ người chết còn kết nối nhận, kể cả người gửi. Họ vẫn đọc chat làng nhưng
+không gửi chat làng/Sói, hành động đêm hoặc phiếu. Sau GAME_OVER không nhận chat mới.
+
+Sau một cái chết do đêm hoặc bỏ phiếu, thứ tự là NIGHT_RESULT/DAY_RESULT,
+ROLE_REVEAL riêng cho người vừa chết, rồi PHASE_CHANGE/GAME_OVER. Snapshot
+gồm tất cả thành viên còn kết nối (sống và chết, kể cả người nhận), không gồm
+người rời/ngắt kết nối. Không reveal vì rời ván, không gửi lại cho người chết cũ.
+Count từ 1–12; body đúng `1 + 5 * count` byte, ID không trùng và role từ 1–4.
+Client chỉ lưu snapshot hợp lệ khi biết mình đã chết; ván mới xóa snapshot cũ.
 
 `message` dài 1–512 byte, `summary` dài 0–256 byte. Hai trường chiếm phần body còn lại và không chứa NUL.
 
