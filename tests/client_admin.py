@@ -2,10 +2,42 @@
 
 import socket
 import struct
+import subprocess
 import time
 from contextlib import ExitStack
 
 from lobby import ADDRESS, command, frame, launch, recv_frame, wait_output
+
+
+def test_cli_and_login_errors():
+    cases = [
+        (["./build/server", "--unknown"], b"Usage:"),
+        (["./build/server", "--debug", "--debug"], b"Usage:"),
+        (["./build/server", "not-an-ip"], b"Invalid IPv4 address:"),
+        (["./build/client", "a", "b", "c"], b"Usage:"),
+        (["./build/client", "127.0.0.1", ""], b"Username must contain"),
+        (["./build/client", "127.0.0.1", "x" * 33], b"Username must contain"),
+        (["./build/client", "not-an-ip"], b"Invalid IPv4 address:"),
+    ]
+    for arguments, expected in cases:
+        result = subprocess.run(arguments, capture_output=True, timeout=4)
+        assert result.returncode != 0 and expected in result.stderr, result
+    for packet, expected in [
+        (frame(0xFF, 1, status=6), b"Login rejected:"),
+        (frame(0xFF, 99), b"Unexpected login response"),
+        (frame(0x03, 1), b"Unexpected login response"),
+    ]:
+        with ExitStack() as stack:
+            listener = stack.enter_context(socket.create_server(("127.0.0.2", ADDRESS[1])))
+            listener.settimeout(4)
+            client = launch(stack, "./build/client", "127.0.0.2", "alice")
+            peer, _ = listener.accept()
+            stack.enter_context(peer)
+            assert recv_frame(peer) == (1, 1, 0, b"alice")
+            peer.sendall(packet)
+            wait_output(client, expected)
+            assert client.wait(timeout=4) != 0
+    print("PASS: CLI rejects invalid options/IP/usernames; login rejects denial and mismatched replies")
 
 
 def test_administration():
@@ -130,6 +162,7 @@ def test_invalid_notifications():
 
 
 if __name__ == "__main__":
+    test_cli_and_login_errors()
     test_administration()
     test_start_and_interleaved_push()
     test_invalid_notifications()

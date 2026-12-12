@@ -15,6 +15,12 @@ def request(peer, kind, request_id, body=b"", status=0):
     assert response == (0xFF, request_id, status, b""), response
 
 
+def expect_reveal(peer, ids, roles, connected):
+    body = bytes([len(connected)]) + b"".join(
+        struct.pack("!IB", ids[i], roles[i]) for i in connected)
+    assert recv_frame(peer) == (0x21, 0, 0, body)
+
+
 def maintain_connections(peers, phase_deadline):
     # Để lại vài giây cuối pha cho thông báo tự chuyển pha.
     while phase_deadline - time.monotonic_ns() // 1_000_000 > 8000:
@@ -115,6 +121,8 @@ def test_night_excludes_target_disconnected_in_same_poll():
                 request(peers[wolf], 0x31, 12, struct.pack("!I", ids[replacement]))
                 for i in survivors:
                     assert recv_frame(peers[i]) == (0x34, 0, 0, struct.pack("!I", ids[replacement]))
+                    if i == replacement:
+                        expect_reveal(peers[i], ids, roles, survivors)
                     assert recv_frame(peers[i]) == (0x38, 0, 0, b"\x02")
                     expect_room_members(peers[i], remaining_names)
                 break
@@ -224,6 +232,8 @@ def test_play_and_restart():
 
         for peer in peers:
             assert recv_frame(peer) == (0x36, 0, 0, struct.pack("!I", wolf_id))
+            if peer is peers[wolf_index]:
+                expect_reveal(peer, [players[name] for name in names], roles, range(5))
             assert recv_frame(peer) == (0x38, 0, 0, b"\x01")
             expect_room_members(peer, names)
         assert recv_frame(peers[leaver]) == (0xFF, 13, 0, b"")

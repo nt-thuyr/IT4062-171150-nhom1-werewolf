@@ -60,3 +60,13 @@ và gửi PING/PONG. `--clients` mặc định 50 (1–64), `--requests` mặc �
 kết nối, đăng nhập và PING; latency chỉ đo từng PING round trip. P95 dùng nearest rank.
 Số đo phụ thuộc máy, không quyết định pass/fail; lỗi giao thức/kết nối/timeout hoặc
 server chết làm script thoát khác 0. `Ctrl+C` cũng dừng server do script tạo.
+
+## Code coverage (Linux/WSL)
+
+Chạy `make coverage` để build với `-O0 -g --coverage`, chạy toàn bộ test C/Python
+và báo cáo line/branch coverage của `src/` bằng `gcov -b`. Kết quả nằm trong
+`build/coverage/`; branch coverage tính nhánh được đi qua ít nhất một lần và gộp
+các bản sao cùng source giữa các binary. `build/coverage/uncovered.txt` liệt kê
+dòng/nhánh chưa chạy. Không chạy server/test khác đồng thời.
+Target xóa binary coverage sau khi chạy để `make` thường build lại bình thường.
+Dùng `make coverage-clean` để xóa dữ liệu coverage; chỉ cần GCC/gcov và Python standard library.
