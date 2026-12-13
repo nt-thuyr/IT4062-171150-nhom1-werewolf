@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from contextlib import ExitStack
 
-from lobby import expect_room_members, frame, launch, login_peer, ping, recv_frame, wait_output
+from lobby import ADDRESS, expect_room_members, frame, launch, login_peer, ping, recv_frame, wait_output
 
 
 def request(peer, kind, request_id, body=b"", status=0):
@@ -29,9 +29,9 @@ def maintain_connections(peers, phase_deadline):
             ping(peer)
 
 
-def open_five_player_match(stack, prefix):
+def open_five_player_match(stack, prefix, address=ADDRESS):
     names = [prefix + str(i).encode() for i in range(5)]
-    peers = [login_peer(stack, name) for name in names]
+    peers = [login_peer(stack, name, address) for name in names]
     host = peers[0]
     request(host, 0x04, 2, bytes([len(prefix)]) + prefix + b"\x05")
     room_id, _ = expect_room_members(host, names[:1])

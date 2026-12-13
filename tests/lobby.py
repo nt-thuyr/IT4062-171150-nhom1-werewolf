@@ -243,8 +243,8 @@ def test_wire(server):
     print("PASS: split and 100 coalesced frames, invalid input, timeout and reset isolation")
 
 
-def login_peer(stack, username):
-    peer = stack.enter_context(socket.create_connection(ADDRESS, timeout=4))
+def login_peer(stack, username, address=ADDRESS):
+    peer = stack.enter_context(socket.create_connection(address, timeout=4))
     peer.sendall(frame(1, 1, username))
     assert recv_frame(peer) == (0xFF, 1, 0, b"")
     return peer
