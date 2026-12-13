@@ -14,7 +14,7 @@ void print_commands(const struct client *client)
     if (tui_is_active()) {
         tui_log(TUI_LOG_SYSTEM, "Lobby: list | create <name> <5-12> | join <room_id>");
         tui_log(TUI_LOG_SYSTEM, "Room: invite <username> | kick <player_id> | leave | start");
-        tui_log(TUI_LOG_SYSTEM, "Game: act <player_id> | chat <text> | vote <player_id|0>");
+        tui_log(TUI_LOG_SYSTEM, "Game: act <player_id> | chat <text> | vote <player_id|0> | skip (debug host)");
         tui_log(TUI_LOG_SYSTEM, "Room settings: settings [<night> <discuss> <vote>]");
         tui_log(TUI_LOG_SYSTEM, "Info: status | help");
         return;
@@ -23,7 +23,7 @@ void print_commands(const struct client *client)
         print_rule(client, "COMMANDS", ANSI_BLUE);
         puts("  Lobby : list | create <name> <5-12> | join <room_id>");
         puts("          invite <username> | kick <player_id> | leave | start");
-        puts("  Game  : act <player_id> | chat <text> | vote <player_id|0>");
+        puts("  Game  : act <player_id> | chat <text> | vote <player_id|0> | skip (debug host)");
         puts("  Room  : settings [<night> <discuss> <vote>]");
         puts("  Info  : status | help");
         return;
@@ -31,7 +31,7 @@ void print_commands(const struct client *client)
     puts("Commands: list | create <name> <5-12> | join <room_id> | "
          "invite <username> | kick <player_id> | leave | start | "
          "settings [<night> <discuss> <vote>] | act <player_id> | chat <text> | "
-         "vote <player_id|0> | status | help");
+         "vote <player_id|0> | skip (debug host) | status | help");
 }
 
 static bool parse_number(const char *text, uint32_t *value)
@@ -88,7 +88,8 @@ static void queue_command(struct client *client)
     }
     if (*argument != '\0') {
         *argument++ = '\0';
-        while (*argument != '\0' && isspace((unsigned char)*argument)) {
+        // Preserve the full invite name after the command separator.
+        while (strcmp(command, "invite") != 0 && *argument != '\0' && isspace((unsigned char)*argument)) {
             ++argument;
         }
     }
@@ -201,6 +202,17 @@ static void queue_command(struct client *client)
     }
 
     uint32_t number;
+    if (strcmp(command, "invite") == 0) {
+        if (*argument == '\0' || strlen(argument) > PROTOCOL_MAX_USERNAME) {
+            show_message(TUI_LOG_ERROR, "Usage: invite <username>");
+        } else if (queue_request(client, MSG_INVITE_REQ, body, protocol_put_name(body, argument))) {
+            return;
+        } else {
+            show_message(TUI_LOG_ERROR, "Could not queue invitation");
+        }
+        prompt(client);
+        return;
+    }
     char *argument_copy = argument;
     char *first = strtok(argument_copy, " \t\r");
     char *second = strtok(NULL, " \t\r");
@@ -219,11 +231,6 @@ static void queue_command(struct client *client)
         type = MSG_JOIN_ROOM_REQ;
         protocol_put_u32(body, number);
         length = 4;
-    } else if (strcmp(command, "invite") == 0 && first != NULL &&
-               strlen(first) <= PROTOCOL_MAX_USERNAME &&
-               second == NULL) {
-        type = MSG_INVITE_REQ;
-        length = protocol_put_name(body, first);
     } else if (strcmp(command, "kick") == 0 && parse_number(first, &number) &&
                second == NULL) {
         type = MSG_KICK_REQ;

@@ -246,6 +246,7 @@ bool handle_message(struct client *client, const struct message_header *header)
                 case MSG_NIGHT_ACTION_REQ: message = "Night action accepted"; break;
                 case MSG_CHAT_MSG: message = "Chat sent"; break;
                 case MSG_DAY_VOTE_REQ: message = "Vote accepted"; break;
+                case MSG_ROOM_SETTINGS_REQ: message = "Room settings updated"; break;
                 case MSG_DEBUG_SKIP_REQ: message = "Skip accepted"; break;
                 default: break;
                 }
@@ -268,6 +269,7 @@ bool handle_message(struct client *client, const struct message_header *header)
             case MSG_NIGHT_ACTION_REQ: puts("Night action accepted"); break;
             case MSG_CHAT_MSG: puts("Chat sent"); break;
             case MSG_DAY_VOTE_REQ: puts("Vote accepted"); break;
+            case MSG_ROOM_SETTINGS_REQ: puts("Room settings updated"); break;
             case MSG_DEBUG_SKIP_REQ: puts("Skip accepted"); break;
             default: return false;
             }

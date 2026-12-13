@@ -1,14 +1,27 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "net_config.h"
 #include "client_internal.h"
 #include "client/lobby.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <poll.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return -1;
+    }
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 
 static int login(int fd, const char *username, size_t length)
 {
@@ -36,9 +49,31 @@ static int login(int fd, const char *username, size_t length)
     }
 
     uint8_t reply[PROTOCOL_HEADER_SIZE];
+    const int64_t started = monotonic_ms();
+    if (started < 0) {
+        perror("clock_gettime");
+        return EXIT_FAILURE;
+    }
+    const int64_t deadline = started + 5000;
+    struct pollfd socket_event = {.fd = fd, .events = POLLIN};
     for (size_t received = 0; received < sizeof reply;) {
-        ssize_t count = recv(fd, reply + received, sizeof reply - received, 0);
-        if (count < 0 && errno == EINTR) {
+        int64_t now = monotonic_ms();
+        if (now < 0) {
+            perror("clock_gettime");
+            return EXIT_FAILURE;
+        }
+        int ready = now >= deadline ? 0 : poll(&socket_event, 1, (int)(deadline - now));
+        if (ready == 0) {
+            fputs("Login response timed out\n", stderr);
+            return EXIT_FAILURE;
+        }
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            perror("poll");
+            return EXIT_FAILURE;
+        }
+        ssize_t count = recv(fd, reply + received, sizeof reply - received, MSG_DONTWAIT);
+        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
             continue;
         }
         if (count <= 0) {

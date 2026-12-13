@@ -305,7 +305,7 @@ static bool append_phase_event(const struct game *game,
     }
     add_connected_recipients(game, event);
     event->data.phase_change.phase = game->phase;
-    event->data.phase_change.duration_sec = GAME_NIGHT_DURATION_SEC;
+    event->data.phase_change.duration_sec = game->times.night_sec;
     event->data.phase_change.deadline_ms = game->deadline_ms;
     return true;
 }

@@ -249,6 +249,9 @@ static bool test_custom_phase_times(void)
     CHECK(game_handle_timeout(&game, 31100, &events) == GAME_RESULT_OK);
     CHECK(game.phase == GAME_PHASE_DAY_VOTE && game.deadline_ms == 40100);
     CHECK(events.events[events.count - 1].data.phase_change.duration_sec == 9);
+    CHECK(game_handle_timeout(&game, 40100, &events) == GAME_RESULT_OK);
+    CHECK(game.phase == GAME_PHASE_NIGHT && game.deadline_ms == 46100);
+    CHECK(events.events[events.count - 1].data.phase_change.duration_sec == 6);
     return true;
 }
 
