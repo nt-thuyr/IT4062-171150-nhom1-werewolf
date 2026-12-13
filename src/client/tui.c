@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #define _XOPEN_SOURCE_EXTENDED 1
 
 #include "client/tui.h"
@@ -12,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wchar.h>
 #include <wctype.h>
 
 enum {
@@ -47,6 +49,7 @@ static WINDOW *input_window;
 static struct tui_log_entry logs[TUI_LOG_CAPACITY];
 static size_t log_start;
 static size_t log_count;
+static size_t log_scroll;
 static int saved_stdout = -1;
 static int layout_rows;
 static int layout_columns;
@@ -146,22 +149,40 @@ static void title(WINDOW *window, const char *text, int pair)
     wattroff(window, COLOR_PAIR(pair) | A_BOLD);
 }
 
-static void safe_add(WINDOW *window, const char *text, int limit)
+/* limit and the return value are terminal columns, never UTF-8 bytes. */
+static int safe_add(WINDOW *window, const char *text, int limit)
 {
-    if (text == NULL) return;
-    char clean[1024];
-    size_t used = 0;
-    for (const unsigned char *cursor = (const unsigned char *)text;
-         *cursor != '\0' && used < sizeof clean - 1 &&
-         used < (size_t)limit; ++cursor) {
-        if (*cursor < 0x20 || *cursor == 0x7f) {
-            clean[used++] = '?';
-        } else {
-            clean[used++] = (char)*cursor;
+    if (text == NULL || limit <= 0) return 0;
+    mbstate_t state = {0};
+    size_t remaining = strlen(text);
+    int columns = 0;
+    while (remaining != 0) {
+        wchar_t character;
+        size_t bytes = mbrtowc(&character, text, remaining, &state);
+        if (bytes == (size_t)-1 || bytes == (size_t)-2) {
+            state = (mbstate_t){0};
+            character = L'?';
+            bytes = 1;
         }
+        int width = wcwidth(character);
+        if (!iswprint(character) || width < 0) {
+            character = L'?';
+            width = 1;
+        }
+        if (width > limit - columns) break;
+        waddnwstr(window, &character, 1);
+        columns += width;
+        text += bytes;
+        remaining -= bytes;
     }
-    clean[used] = '\0';
-    waddnstr(window, clean, limit);
+    return columns;
+}
+
+static size_t max_log_scroll(void)
+{
+    size_t visible = log_window != NULL && getmaxy(log_window) > 2
+        ? (size_t)(getmaxy(log_window) - 2) : 0;
+    return log_count > visible ? log_count - visible : 0;
 }
 
 static void draw_small_terminal(void)
@@ -251,6 +272,7 @@ void tui_log(enum tui_log_kind kind, const char *format, ...)
         log_start = (log_start + 1) % TUI_LOG_CAPACITY;
     }
     logs[index].kind = kind;
+    if (log_scroll != 0) ++log_scroll;
     va_list arguments;
     va_start(arguments, format);
     vsnprintf(logs[index].text, sizeof logs[index].text, format, arguments);
@@ -378,14 +400,19 @@ static void draw_logs(void)
 {
     werase(log_window);
     box(log_window, 0, 0);
-    title(log_window, "CHAT & EVENTS", PAIR_HEADER);
+    if (log_scroll > max_log_scroll()) log_scroll = max_log_scroll();
+    char heading[80];
+    snprintf(heading, sizeof heading, "CHAT & EVENTS (Up/Down, End) [%zu older]",
+             log_scroll);
+    title(log_window, heading, PAIR_HEADER);
     int height;
     int width;
     getmaxyx(log_window, height, width);
     size_t visible = height > 2 ? (size_t)(height - 2) : 0;
-    size_t first = log_count > visible ? log_count - visible : 0;
+    size_t end = log_count - log_scroll;
+    size_t first = end > visible ? end - visible : 0;
     int row = 1;
-    for (size_t i = first; i < log_count; ++i, ++row) {
+    for (size_t i = first; i < end; ++i, ++row) {
         const struct tui_log_entry *entry =
             &logs[(log_start + i) % TUI_LOG_CAPACITY];
         int pair = pair_for_log(entry->kind);
@@ -405,9 +432,7 @@ static void draw_input(const char *input)
     title(input_window, "COMMAND", PAIR_HEADER);
     mvwaddstr(input_window, 1, 2, "> ");
     int available = getmaxx(input_window) - 6;
-    safe_add(input_window, input, available);
-    int cursor = (int)strlen(input);
-    if (cursor > available) cursor = available;
+    int cursor = safe_add(input_window, input, available);
     wmove(input_window, 1, 4 + cursor);
     wnoutrefresh(input_window);
 }
@@ -419,6 +444,7 @@ void tui_draw(const struct tui_view *view, const char *input)
     int columns;
     getmaxyx(stdscr, rows, columns);
     if (rows < TUI_MIN_ROWS || columns < TUI_MIN_COLS) {
+        destroy_windows();
         draw_small_terminal();
         return;
     }
@@ -445,6 +471,12 @@ enum tui_key tui_read_key(wchar_t *character)
     if (result == ERR) return TUI_KEY_NONE;
     if (result == KEY_CODE_YES) {
         if (value == KEY_RESIZE) return TUI_KEY_REDRAW;
+        if (value == KEY_UP || value == KEY_DOWN || value == KEY_END) {
+            if (value == KEY_UP && log_scroll < max_log_scroll()) ++log_scroll;
+            if (value == KEY_DOWN && log_scroll != 0) --log_scroll;
+            if (value == KEY_END) log_scroll = 0;
+            return TUI_KEY_REDRAW;
+        }
         if (value == KEY_NPAGE || value == KEY_PPAGE) {
             if (value == KEY_NPAGE) {
                 ++player_page;

@@ -40,6 +40,9 @@ Client tự mở giao diện TUI bằng ncurses khi stdin/stdout là terminal t�
 Khi chạy qua pipe hoặc bộ kiểm thử, client tự quay về chế độ dòng lệnh thuần để
 giữ output ổn định. TUI cần cửa sổ tối thiểu 70 cột × 20 dòng; có thể thay đổi
 kích thước terminal trong lúc chạy.
+Trong TUI, dùng **↑/↓** để cuộn log và **End** để về thông báo mới nhất;
+**PgUp/PgDn** vẫn chuyển trang danh sách người chơi. Log giữ tối đa 128 dòng;
+khi đang xem log cũ, thông báo mới không tự kéo màn hình xuống.
 
 Mở terminal thứ ba và chạy `./build/client 127.0.0.1 bob`. Sau khi cả hai đăng nhập, nhập `create LangSoi 5` ở Alice. Ở Bob, nhập `list`, thử `join 9999` nếu ID này chưa tồn tại, rồi nhập `join <ID phòng vừa hiện>`. Để yên terminal Alice khi Bob tham gia. Cả hai client tự hiển thị cùng ID phòng, ID Chủ phòng và danh sách thành viên.
 
